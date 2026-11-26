@@ -15,12 +15,12 @@
 # ============================================================
 
 from datetime import datetime, time
+import hashlib
 
 from telegram.ext import ContextTypes
 
 import config
 import database
-import group_data
 import morning_wishes
 import notifications
 import backup
@@ -255,6 +255,57 @@ async def _send_message(
         return False
 
 
+# Fresh, conversational daily notes. Selection is stable per recipient/day,
+# so one chat sees a consistent message for the day without broadcasting clones.
+MORNING_NOTES = [
+    "Subah ho gayi 🌤️ Aaj ki list lambi ho ya chhoti, bas pehla kaam araam se shuru karna. Baaki din apni rhythm pakad lega.",
+    "Good morning! ☕ Umeed hai aaj ki subah aapko thoda sukoon aur ek achha reason de muskurane ka. Apna khayal rakhna.",
+    "Naya din, nayi possibility. Aaj sab kuch perfect karna zaroori nahi—bas jo zaroori hai, usse ek-ek karke kar lena. 🌿",
+    "Morning! Paani pi lena, thodi fresh air le lena, aur khud ko bhi apni priority list mein rakhna. 💛",
+    "Aaj ka din dheere shuru ho toh bhi theek hai. Har subah race nahi hoti. Apni pace par chalo. 🌸",
+    "Good morning 🌼 Kal jo reh gaya, uska pressure aaj mat lena. Aaj ke liye ek chhota sa fresh start kaafi hai.",
+    "Chai/coffee ke saath ek minute apne liye bhi nikaalna. Aaj jo bhi plan ho, beech-beech mein breathe karte rehna. ☕",
+    "Subah ka ek simple reminder: aapko har cheez ek hi din mein solve nahi karni. Bas next right step lena hai. ✨",
+    "Good morning! Aaj kisi ek chhoti cheez ko achhe se karna—kabhi-kabhi wahi poore din ka mood badal deti hai.",
+    "Nayi subah mubarak 🌷 Apne goals par kaam karna, lekin beech mein rest aur khushi ke liye bhi jagah chhodna.",
+    "Aaj ka din aapke favour mein ho. Aur agar thoda tough nikle, toh bhi khud se narmi se pesh aana. 💗",
+    "Morning! Phone check karne se pehle ek deep breath aur ek glass paani. Chhoti habits bhi din ko better bana deti hain."
+]
+AFTERNOON_NOTES = [
+    "Afternoon check-in 🌤️ Subah se kaafi kuch ho gaya hoga. Ek chhota break le lo, paani piyo, phir aage ka kaam dekhna.",
+    "Din ka beech hai—agar pace slow ho gayi hai toh koi baat nahi. Thoda reset karke apne next step par aao. 🌿",
+    "Good afternoon! Lunch hua? Apne kaam ke saath body ka bhi dhyan rakhna. Ek proper break bhi zaroori hai. 🍃",
+    "Bas yaad dilana tha: har waqt productive rehna zaroori nahi. Kabhi do minute chup-chaap baithna bhi kaafi hota hai.",
+    "Afternoon aa gayi ☀️ Jo kaam ho gaya, uska credit lo. Jo baaki hai, use ek-ek karke nipta lena.",
+    "Thoda stretch kar lo, aankhon ko screen se break do. Phir fresh mind se continue karna. Aapka health bhi important hai. 💛",
+    "Aaj ka din jaisa bhi ja raha ho, abhi bhi ek naya achha moment ban sakta hai. Khud par unnecessary pressure mat daalo.",
+    "Good afternoon 🌼 Kisi ek pending kaam ko choose karo aur bas usi par focus karo. Saari list ek saath dekhne ki zaroorat nahi.",
+    "Agar energy low hai toh thoda rest kar lo. Agar energy achhi hai toh uska use calmly karo—dono hi bilkul fine hain.",
+    "Ek chhoti si pause: shoulders relax, paani ka sip, aur phir apni pace. Take it one thing at a time. 🌸",
+    "Afternoon reminder: aapka effort count karta hai, chahe har result turant nazar na aaye.",
+    "Hope afternoon aapke saath thodi gently behave kar rahi ho. Apna khayal rakhna, aur break lena mat bhoolna. 💗"
+]
+NIGHT_NOTES = [
+    "Raat ho gayi 🌙 Aaj jo ho paya, usse yahin tak rehne do. Jo reh gaya, kal dekhenge. Ab thoda rest aapke naam.",
+    "Good night. Din perfect tha ya messy, ab use close karne ka waqt hai. Phone side rakho aur khud ko proper rest do. 💜",
+    "Aaj kisi baat ka jawab nahi mila toh bhi theek hai. Har cheez ko aaj hi solve karna zaroori nahi. Kal phir dekh lenge.",
+    "Sone se pehle ek baar khud ko credit dena—din jaisa bhi tha, aap usse guzre. Rest well. 🌙",
+    "Raat ka waqt hai, ab notifications se zyada neend ko importance do. Kal ki fikr kal karenge. Good night. ✨",
+    "Aaj ki chhoti khushiyan yaad rakhna, aur jo heavy laga use thodi der ke liye rakh dena. Sweet dreams. 🌸",
+    "Good night 🌌 Aapko abhi sab kuch figure out karne ki zaroorat nahi. Bas aaram se so jao, kal ek naya din hoga.",
+    "Aaj ka chapter close. Thoda paani, comfortable sleep aur apne liye thodi kindness. Take care. 💗",
+    "Agar din lamba tha toh ab rest lena bilkul deserved hai. Agar din achha tha toh us feeling ke saath so jaana. Good night!",
+    "Kal ki to-do list abhi mat kholo. Is waqt bas aap aur aapka sukoon. Sleep well. 🌙",
+    "Raat ke is waqt bas itna: aapko har din strong dikhna zaroori nahi. Aaram bhi life ka hissa hai.",
+    "Good night. Jo achha tha uske liye shukriya, jo mushkil tha usse kal ke liye chhod do. Sweet dreams. 💜"
+]
+
+def _natural_note(items, recipient, kind):
+    day = datetime_now().date().isoformat()
+    raw = f"{day}|{kind}|{recipient}".encode("utf-8")
+    index = int(hashlib.sha256(raw).hexdigest()[:8], 16) % len(items)
+    return items[index]
+
 # ============================================================
 # MORNING WISH
 # ============================================================
@@ -273,7 +324,7 @@ async def send_morning_wishes(
             if not user_id:
                 continue
             try:
-                text = morning_wishes.get_morning_wish_for_user(user_id)
+                text = _natural_note(MORNING_NOTES, user_id, "morning")
             except Exception:
                 text = morning_wishes.get_morning_wish()
             name = user.get("first_name") or user.get("name")
@@ -282,11 +333,9 @@ async def send_morning_wishes(
             if await _send_message(context, user_id, text):
                 user_success += 1
             else:
+                # A transient Telegram/network failure must not permanently
+                # deactivate an otherwise valid recipient.
                 user_failed += 1
-                try:
-                    database.deactivate_user(user_id)
-                except Exception:
-                    pass
         except Exception as error:
             user_failed += 1
             print("🌅 Morning wish user error:", error)
@@ -297,18 +346,15 @@ async def send_morning_wishes(
             if not chat_id:
                 continue
             try:
-                text = morning_wishes.get_morning_wish_for_chat(chat_id)
+                text = _natural_note(MORNING_NOTES, chat_id, "morning")
             except Exception:
                 text = morning_wishes.get_morning_wish()
             text = "🌅 Good morning, everyone!\n\n" + text
             if await _send_message(context, chat_id, text):
                 group_success += 1
             else:
+                # Keep the group registered; Telegram errors can be temporary.
                 group_failed += 1
-                try:
-                    database.deactivate_group(chat_id)
-                except Exception:
-                    pass
         except Exception as error:
             group_failed += 1
             print("🌅 Morning wish group error:", error)
@@ -324,129 +370,49 @@ async def send_morning_wishes(
 # AFTERNOON + NIGHT WISHES
 # ============================================================
 
-AFTERNOON_WISHES = [
-    "🌤️ Good afternoon, lovely soul! Aaj ka din thoda easy, thoda warm, aur bilkul beautiful ho. 💛",
-    "☀️ Afternoon check-in: paani pi lo, shoulders relax karo, aur apni pace ko soft rakho. 🌿💖",
-    "🌼 Good afternoon! Aaj jo bhi chal raha hai, usse gently handle karo — you are doing enough. 🌷",
-    "💛 Good afternoon, sweetheart! Thoda pause lo, thoda breathe lo, phir din ko lovingly continue karo. 🌸",
-    "🌤️ Aaj ka afternoon soft ho, calm ho, aur aapke liye light. Chhoti si break bhi healing hai. 💫",
-    "☀️ Good afternoon! Aaj apne liye ek minute ka peace rakho, woh bhi progress hai. 🌼",
-    "🌷 Good afternoon! Har chhoti baat ko appreciate karo — wohi baad mein yaad rehti hai. 💖",
-    "🌿 Afternoon glow time! Aaj apni energy ko slow and steady rakho. You’re doing great. 🌸",
-    "💛 Good afternoon, darling! Khud ko gentle rakho, aur din ko too much mat lo. 🌤️",
-    "🌼 Hello afternoon! Aapka din thoda easy, thoda cozy, aur full of tiny wins. ✨",
-    "☀️ Good afternoon! Aaj bas ek calm breath ke saath next step lo. 🌷",
-    "🌸 Good afternoon, lovely one! Apni mehnat ko respect karo, par khud ko bhi stress mat do. 💖",
-    "💫 Good afternoon! Aaj thoda rest, thoda water, thoda smile — aur sab set. 🌿",
-    "🌤️ Afternoon check-in: aapka mood kitna soft hai? Usse cherish karo. 🌼",
-    "🌷 Good afternoon! Aaj jo bhi chhota sa happy moment milta hai, use hold karo. 💛",
-    "☀️ Good afternoon, sweet soul! Your pace is valid, your rest is valid, your peace matters. 🌸",
-    "🌼 Good afternoon! Jo hua use release karo, jo abhi hai usse lovingly handle karo. 💖",
-    "🌤️ Midday glow time! Aaj apne liye ek gentle pause aur ek warm smile rakho. ✨",
-    "💛 Good afternoon, bloom! Aaj ka din aapke liye light and lovely ho. 🌷",
-    "🌸 Good afternoon! Aaj ka focus sirf calm kaam aur happy heart hai. 🌼",
-    "☀️ Good afternoon, lovely! Aaj apni energy ko respect karo, and not overdo it. 💫",
-    "🌷 Afternoon reminder: aapka effort visible hai, ab thoda sukoon bhi allow karo. 🌿",
-    "💖 Good afternoon! Aaj khud ko judge mat karo, bas gently move forward. 🌸",
-    "🌤️ Good afternoon, sweetheart! Aaj ek chhota sa happy break bhi deserves to happen. 💛",
-    "🌼 Hello afternoon! Your calmness is part of your strength. Keep glowing gently. ✨",
-    "☀️ Good afternoon! Aaj sabse pyara kaam ho toh apni smile ka rakhna. 🌷",
-    "🌸 Good afternoon, beautiful soul! Aaj soft pace, warm heart, happy mind. 💖",
-    "💫 Good afternoon! Aaj jo bhi kaam hai, usko thoda grace ke saath karo. 🌼",
-    "🌤️ Good afternoon, lovely one! Pause, sip water, breathe deep, and keep blooming. 💛",
-    "🌷 Afternoon vibe: calm, cozy, and kind to yourself. Keep glowing, darling. 🌸",
-    "💖 Good afternoon! Aaj ke liye soft steps hi enough hain. You are already doing well. 🌼"
-]
-
-NIGHT_WISHES = [
-    "🌙 Good night, sweetheart! Aaj jitna bhi hua, it was enough. Ab soft rest karo. 💜",
-    "✨ Good night, lovely soul! Kal ek naya, beautiful din aayega. Aaj bas relax karo. 🌙",
-    "🌌 Good night! Dil halka rakho, phone side rakho, aur sweet dreams ki taraf chalo. 💫",
-    "💜 Good night, bloom! Aaj ke liye thank you, aur kal ke liye hope. Rest now, darling. 🌙",
-    "🌙 Sleep gently, dream softly, wake up beautifully. Aaj apni body ko peace do. ✨",
-    "🌷 Good night! Aaj ke stress ko thoda side mein rakh lo, aur sukoon ko apna lo. 💖",
-    "🌌 Good night, sweet heart! Tumhari effort ko notice kiya gaya — ab rest ka time hai. 🌙",
-    "💫 Good night! Aaj jo bhi thakawat mehsoos hui, woh bhi part of your humanity hai. Ab rest. 🌸",
-    "🌙 Good night, beautiful! Aaj ke liye sab enough tha. Kal ek nayi, fresh chapter shuru hoga. ✨",
-    "💜 Tension ko rakho side mein, aur sleep ko welcome karo. Good night, lovely one. 🌙",
-    "🌌 Good night! Aaj ka din complete ho chuka hai — ab apni soft peace ko embrace karo. 💖",
-    "🌷 Good night, darling! Aaj bas rest, breathe, and dream a little brighter. 🌙",
-    "✨ Good night! Aaj ki khushi ko hold karo, aur raat ko calm sa feel karo. 💫",
-    "🌙 Good night, flower! Aaj khud ko gently thank you bolo, phir sleep mein lose ho jao. 🌸",
-    "💜 Good night! Khud ke liye thoda sukoon rakho — aaj bhi aap kaafi special ho. 🌙",
-    "🌌 Sweet dreams, lovely soul. Aaj ka day complete hai, ab rest and recharge. ✨",
-    "🌷 Good night, dear heart! Aaj ke liye sab good enough tha. Kal fresh start ke liye ready ho jao. 💖",
-    "💫 Good night! Aaj ke clutter ko side mein rakh do, aur calm si neend ka welcome karo. 🌙",
-    "🌙 Sleep softly, bloom peacefully. Good night, sweet one. 🌸",
-    "💜 Good night! Apni body aur mind ko utna hi pyaar do jitna woh deserve karta hai. 🌙",
-    "🌌 Good night, beautiful! Aaj ki journey ne aapko strong banaya; ab rest lena bhi important hai. ✨",
-    "🌷 Good night! Aaj ka din complete hai, now it's time for soft dreams and lighter tomorrow. 💖",
-    "💫 Good night, lovely! Kal ek fresh day bhi aapke liye hai. Aaj bas rest. 🌙",
-    "🌙 Good night, sweet soul! Aaj ke liye thank you and good rest. Tomorrow will bloom again. 🌸",
-    "💜 Sleep well, dream sweetly, wake up beautifully. Good night, darling. ✨",
-    "🌌 Good night! Aapne enough kaam kiya hai. Ab aadha chhota sa comfort bhi deserve karo. 🌙",
-    "🌷 Good night, lovely one! Aaj ki puri journey ko gently close karo, aur calm sleep lo. 💖",
-    "💫 Good night! Rest is not laziness, it's part of your growth. Love yourself into sleep. 🌙",
-    "🌙 Good night, bloom! Aaj ki chhoti baaton ko bhi appreciate karo, phir soft sleep. 🌸",
-    "💜 Good night, sweetheart! Aaj ka din khatam hua, ab aapko peace aur sweetness chahiye. ✨"
-]
+AFTERNOON_WISHES = AFTERNOON_NOTES
+NIGHT_WISHES = NIGHT_NOTES
 
 
-def _daily_choice(items):
+def _daily_choice(items, recipient="global", kind="daily"):
     if not items:
-        return "🌸 Have a lovely day!"
-    cycle_length = max(1, len(items))
-    anchor = datetime(2025, 1, 1)
-    days_since = (datetime_now().date() - anchor.date()).days
-    return items[days_since % cycle_length]
+        return "Have a good day."
+    return _natural_note(items, recipient, kind)
 
 
 async def _send_fixed_wish(context, kind):
+    """Send natural, recipient-specific afternoon/night notes."""
+    import asyncio
     users = _get_users()
     groups = _get_groups()
-    if kind == "afternoon":
-        default = _daily_choice(AFTERNOON_WISHES)
-    else:
-        default = _daily_choice(NIGHT_WISHES)
+    items = AFTERNOON_NOTES if kind == "afternoon" else NIGHT_NOTES
+    greeting = "🌤️ Good afternoon" if kind == "afternoon" else "🌙 Good night"
+    semaphore = asyncio.Semaphore(8)
 
+    async def send_one(chat_id, recipient_key, name=None, is_group=False):
+        note = _natural_note(items, recipient_key, kind)
+        if is_group:
+            text = ("🌤️ Good afternoon, everyone!" if kind == "afternoon" else "🌙 Good night, everyone!") + "\n\n" + note
+        elif name:
+            text = f"{greeting}, {name}!\n\n{note}"
+        else:
+            text = f"{greeting}!\n\n{note}"
+        async with semaphore:
+            return await _send_message(context, chat_id, text)
+
+    tasks = []
     for user in users:
-        try:
-            uid = user.get("user_id")
-            if not uid:
-                continue
-            text = default
-            try:
-                if kind == "afternoon":
-                    name = user.get("first_name") or user.get("name") or "Bloom"
-                    text = f"🌤️ Good afternoon, {name}!\n\n" + default.split(" ", 2)[-1]
-                else:
-                    name = user.get("first_name") or user.get("name") or "Bloom"
-                    text = f"🌙 Good night, {name}!\n\n" + default.split(" ", 2)[-1]
-            except Exception:
-                pass
-            try:
-                await context.bot.send_message(chat_id=int(uid), text=text)
-            except Exception as error:
-                print(f"⚠️ {kind} wish user {uid}: {error}")
-        except Exception as error:
-            print(f"⚠️ {kind} wish user error: {error}")
-
+        uid = user.get("user_id")
+        if uid:
+            tasks.append(send_one(uid, uid, user.get("first_name") or user.get("name")))
     for group in groups:
-        try:
-            gid = group.get("chat_id")
-            if not gid:
-                continue
-            text = default
-            if kind == "afternoon":
-                text = "🌤️ Good afternoon, everyone!\n\n" + default.split(" ", 2)[-1]
-            else:
-                text = "🌙 Good night, everyone!\n\n" + default.split(" ", 2)[-1]
-            try:
-                await context.bot.send_message(chat_id=int(gid), text=text)
-            except Exception as error:
-                print(f"⚠️ {kind} wish group {gid}: {error}")
-        except Exception as error:
-            print(f"⚠️ {kind} wish group error: {error}")
+        gid = group.get("chat_id")
+        if gid:
+            tasks.append(send_one(gid, gid, is_group=True))
+    if tasks:
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        success = sum(1 for result in results if result is True)
+        print(f"🌸 {kind.title()} wishes completed | sent={success} failed={len(results)-success}")
 
 
 async def send_afternoon_wishes(context: ContextTypes.DEFAULT_TYPE):
@@ -954,48 +920,9 @@ async def send_birthday_notifications(
                 error,
             )
 
-    # --------------------------------------------------------
-    # Group birthdays: announce only inside the group whose
-    # own birthday registry contains the member. Never fan out
-    # a group's birthday into unrelated groups or private chats.
-    # --------------------------------------------------------
-    group_success = 0
-    try:
-        saved_groups = group_data.load_groups()
-        registered_groups = database.get_all_registered_groups(active_only=True)
-        group_ids = {str(key) for key in saved_groups.keys()}
-        group_ids.update(
-            str(item.get("chat_id")) for item in registered_groups
-            if item.get("chat_id")
-        )
-        for group_id in group_ids:
-            try:
-                todays = birthdays.get_group_today_birthdays(group_id)
-                if not todays:
-                    continue
-                names = [birthdays.get_display_name(item) for item in todays]
-                group_name = saved_groups.get(group_id, {}).get("name", "this group")
-                if len(names) == 1:
-                    announcement = (
-                        f"🎂🎉 Today is {names[0]}'s birthday!\n\n"
-                        f"Everyone at {group_name}, wish them a wonderful day! 🌸💖"
-                    )
-                else:
-                    announcement = (
-                        "🎂🎉 Today's birthdays in this group:\n\n"
-                        + "\n".join(f"• {name}" for name in names)
-                        + "\n\nLet's wish them a wonderful day! 🌸💖"
-                    )
-                if await _send_message(context, group_id, announcement):
-                    group_success += 1
-            except Exception as error:
-                print(f"🎂 Group birthday notification error ({group_id}): {error}")
-    except Exception as error:
-        print(f"🎂 Group birthday registry error: {error}")
-
     print(
         "🎂 Birthday notifications completed | "
-        f"Personal sent: {success} | Group announcements: {group_success} | Skipped: {skipped}"
+        f"Sent: {success} | Skipped: {skipped}"
     )
 
 

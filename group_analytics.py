@@ -23,6 +23,7 @@
 # ============================================================
 
 from datetime import datetime
+import threading
 
 import config
 import v4_data
@@ -442,7 +443,7 @@ def _initialize_member(
 # RECORD GROUP MESSAGE
 # ============================================================
 
-def record_message(
+def _record_message_unlocked(
     chat_id,
     user_id,
     username=None,
@@ -805,6 +806,17 @@ def record_message(
     }
 
 
+_RECORD_MESSAGE_LOCK = threading.RLock()
+
+def record_message(chat_id, user_id, username=None, first_name=None, title=None, chat_type=None):
+    """Thread-safe entry point for message tracking."""
+    with _RECORD_MESSAGE_LOCK:
+        return _record_message_unlocked(
+            chat_id, user_id, username=username, first_name=first_name,
+            title=title, chat_type=chat_type
+        )
+
+
 # ============================================================
 # ALIAS FOR EXISTING V4 DATA FUNCTION
 # ============================================================
@@ -1110,106 +1122,51 @@ def get_group_stats(
 
 def get_top_members(
     chat_id,
-    limit=10
+    limit=10,
+    period="all"
 ):
-    """
-    Return most active group members.
-    """
-
+    """Return ranked members for all-time, today, this week or this month."""
     try:
-        limit = int(
-            limit
-        )
-
+        limit = max(1, min(int(limit), MAX_MEMBER_RESULTS))
     except Exception:
         limit = 10
-
-    limit = max(
-        1,
-        min(
-            limit,
-            MAX_MEMBER_RESULTS
-        )
-    )
-
-    group = get_group(
-        chat_id
-    )
-
-    members = group.get(
-        "members",
-        {}
-    )
-
-    if not isinstance(
-        members,
-        dict
-    ):
+    period = str(period or "all").lower()
+    group = get_group(chat_id)
+    members = group.get("members", {})
+    if not isinstance(members, dict):
         return []
-
+    date_key = today_key()
+    week = week_key()
+    month = month_key()
     result = []
-
     for user_id, member in members.items():
-
-        if not isinstance(
-            member,
-            dict
-        ):
+        if not isinstance(member, dict):
             continue
-
-        result.append(
-            {
-                "user_id": str(
-                    user_id
-                ),
-                "username": member.get(
-                    "username"
-                ),
-                "first_name": member.get(
-                    "first_name"
-                ),
-                "messages": _safe_int(
-                    member.get(
-                        "messages",
-                        0
-                    )
-                ),
-                "today_messages": _safe_int(
-                    member.get(
-                        "daily",
-                        {}
-                    ).get(
-                        today_key(),
-                        0
-                    )
-                ),
-                "points": _safe_int(
-                    member.get(
-                        "points",
-                        0
-                    )
-                ),
-                "xp": _safe_int(
-                    member.get(
-                        "xp",
-                        0
-                    )
-                ),
-            }
-        )
-
-    result.sort(
-        key=lambda item: (
-            item["messages"],
-            item["today_messages"],
-            item["xp"],
-        ),
-        reverse=True
-    )
-
-    return result[
-        :limit
-    ]
+        daily = member.get("daily", {}) if isinstance(member.get("daily"), dict) else {}
+        weekly = member.get("weekly", {}) if isinstance(member.get("weekly"), dict) else {}
+        monthly = member.get("monthly", {}) if isinstance(member.get("monthly"), dict) else {}
+        totals = {
+            "today": _safe_int(daily.get(date_key, 0)),
+            "week": _safe_int(weekly.get(week, 0)),
+            "month": _safe_int(monthly.get(month, 0)),
+            "all": _safe_int(member.get("messages", 0)),
+        }
+        count = totals.get(period, totals["all"])
+        result.append({
+            "user_id": str(user_id),
+            "username": member.get("username"),
+            "first_name": member.get("first_name"),
+            "messages": count,
+            "all_messages": totals["all"],
+            "today_messages": totals["today"],
+            "this_week_messages": totals["week"],
+            "this_month_messages": totals["month"],
+            "points": _safe_int(member.get("points", 0)),
+            "xp": _safe_int(member.get("xp", 0)),
+            "last_seen": member.get("last_seen"),
+        })
+    result.sort(key=lambda item: (item["messages"], item["all_messages"], item["xp"]), reverse=True)
+    return result[:limit]
 
 
 # ============================================================
@@ -1473,50 +1430,14 @@ def get_member_activity_percentage(
 # MEMBER RANK
 # ============================================================
 
-def get_member_rank(
-    chat_id,
-    user_id
-):
-    """
-    Return member's rank based on total messages.
-    """
-
-    members = get_top_members(
-        chat_id,
-        limit=MAX_MEMBER_RESULTS
-    )
-
-    target_id = str(
-        user_id
-    )
-
-    for index, member in enumerate(
-        members,
-        start=1
-    ):
-
-        if member.get(
-            "user_id"
-        ) == target_id:
-
-            return {
-                "rank": index,
-                "total_members": len(
-                    members
-                ),
-                "messages": member.get(
-                    "messages",
-                    0
-                ),
-            }
-
-    return {
-        "rank": None,
-        "total_members": len(
-            members
-        ),
-        "messages": 0,
-    }
+def get_member_rank(chat_id, user_id, period="all"):
+    """Return one member's rank for the selected period."""
+    members = get_top_members(chat_id, limit=MAX_MEMBER_RESULTS, period=period)
+    target_id = str(user_id)
+    for index, member in enumerate(members, start=1):
+        if member.get("user_id") == target_id:
+            return {"rank": index, "total_members": len(members), "messages": member.get("messages", 0), "period": period}
+    return {"rank": None, "total_members": len(members), "messages": 0, "period": period}
 
 
 # ============================================================
@@ -1818,72 +1739,23 @@ def get_snapshots(
 # FORMAT TOP MEMBERS
 # ============================================================
 
-def format_top_members(
-    chat_id,
-    limit=5
-):
-    """
-    Format leaderboard-style group activity.
-    """
-
-    members = get_top_members(
-        chat_id,
-        limit=limit
-    )
-
+def format_top_members(chat_id, limit=5, period="all"):
+    """Format a period-aware chat ranking."""
+    members = get_top_members(chat_id, limit=limit, period=period)
     if not members:
-
-        return (
-            "👥 No group activity recorded yet."
-        )
-
-    lines = [
-        "🏆 *Most Active Members*",
-        "",
-    ]
-
-    medals = [
-        "🥇",
-        "🥈",
-        "🥉",
-    ]
-
-    for index, member in enumerate(
-        members,
-        start=1
-    ):
-
-        medal = (
-            medals[index - 1]
-            if index <= 3
-            else f"{index}."
-        )
-
-        name = (
-            member.get(
-                "first_name"
-            )
-            or member.get(
-                "username"
-            )
-            or member.get(
-                "user_id"
-            )
-        )
-
-        messages = member.get(
-            "messages",
-            0
-        )
-
-        lines.append(
-            f"{medal} {name} — "
-            f"💬 {messages}"
-        )
-
-    return "\n".join(
-        lines
-    )
+        return "👥 No group activity recorded yet."
+    labels = {"today":"Today", "week":"This week", "month":"This month", "all":"All time"}
+    lines = [f"🏆 *Chat Ranking — {labels.get(period, 'All time')}*", ""]
+    medals = ["🥇", "🥈", "🥉"]
+    total_messages = sum(max(0, _safe_int(m.get("messages", 0))) for m in members)
+    for index, member in enumerate(members, start=1):
+        medal = medals[index-1] if index <= 3 else f"{index}."
+        name = member.get("first_name") or member.get("username") or f"Member {member.get('user_id')}"
+        count = max(0, _safe_int(member.get("messages", 0)))
+        share = (count * 100 / total_messages) if total_messages else 0
+        lines.append(f"{medal} *{name}*\n   💬 {count:,} messages · {share:.1f}% of this top list")
+    lines.extend(["", "_Ranking is based on messages recorded by MoodBloom in this group._"])
+    return "\n".join(lines)
 
 
 # ============================================================
