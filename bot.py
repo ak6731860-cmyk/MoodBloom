@@ -1,5 +1,4 @@
 import datetime
-import asyncio
 import ssl
 import json
 import random
@@ -40,6 +39,7 @@ import group_analytics
 import study
 import notifications
 import reminder_engine
+import character_system
 
 # New MoodBloom engines
 import bloom_engine
@@ -47,8 +47,6 @@ import story_engine
 import mystery_engine
 import reward_engine
 import group_engine
-import garden
-import character_card
 
 # ============================================================
 # SETTINGS
@@ -2268,8 +2266,7 @@ async def register_activity(
 
                 try:
 
-                    await asyncio.to_thread(
-                        group_analytics.record_message,
+                    group_analytics.record_message(
                         chat.id,
                         user.id,
                         username=user.username or "",
@@ -5556,6 +5553,14 @@ async def handle_menu(
         return
 
     # ========================================================
+    # CHARACTER ID CARD
+    # ========================================================
+
+    if action == "menu_character":
+        await character_card(update, context)
+        return
+
+    # ========================================================
     # PROFILE
     # ========================================================
 
@@ -6274,80 +6279,6 @@ async def group_chart_callback(
             ),
             keyboards.group_report_keyboard(),
         )
-
-
-async def character_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user = update.effective_user
-    if not user:
-        return
-    if not update.effective_chat or update.effective_chat.type != "private":
-        await update.effective_message.reply_text("🌸 Your Character Card is private. Please open MoodBloom in your personal chat and use /character there.")
-        return
-    card = character_card.build_character_card(user.id)
-    text = character_card.format_card(card, user.first_name or "Bloom")
-    await update.effective_message.reply_text(text, parse_mode="Markdown")
-
-async def character_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await safe_answer(query)
-    user = update.effective_user
-    chat = update.effective_chat
-    if not user or not chat or chat.type != "private":
-        if query and query.message:
-            await query.message.reply_text(
-                "🌸 Character Cards are private. Open MoodBloom in your personal chat to view yours."
-            )
-        return
-    card = character_card.build_character_card(user.id)
-    text = character_card.format_card(card, user.first_name or "Bloom")
-    await edit_menu_message(query, text, keyboards.profile_keyboard(), parse_mode="Markdown")
-
-def _ranking_keyboard():
-    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("📅 Today", callback_data="group_rank|today"),
-         InlineKeyboardButton("🗓️ Week", callback_data="group_rank|week")],
-        [InlineKeyboardButton("📆 Month", callback_data="group_rank|month"),
-         InlineKeyboardButton("🏆 All time", callback_data="group_rank|all")],
-        [InlineKeyboardButton("👤 My rank", callback_data="group_rank|me")],
-        [InlineKeyboardButton("⬅️ Group menu", callback_data="menu_group")],
-    ])
-
-async def chat_rank_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_group_chat(update):
-        await update.effective_message.reply_text("🏆 Chat Ranking is available inside a Telegram group.")
-        return
-    chat_id = update.effective_chat.id
-    text = group_analytics.format_top_members(chat_id, limit=10, period="all")
-    await update.effective_message.reply_text(text, reply_markup=_ranking_keyboard(), parse_mode="Markdown")
-
-async def group_rank_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await safe_answer(query)
-    if not await require_group(update, context):
-        return
-    chat_id = update.effective_chat.id
-    user_id = update.effective_user.id
-    data=(query.data or "").split("|")
-    period=data[1] if len(data)>1 else "all"
-    labels={"today":"Today","week":"This week","month":"This month","all":"All time"}
-    if period=="me":
-        lines=[]
-        for key,label in (("today","Today"),("week","This week"),("month","This month"),("all","All time")):
-            rank=group_analytics.get_member_rank(chat_id,user_id,period=key)
-            if rank["rank"]:
-                lines.append(f"• {label}: *#{rank['rank']}* of {rank['total_members']} — {rank['messages']:,} messages")
-            else:
-                lines.append(f"• {label}: Not ranked yet")
-        text="👤 *Your Chat Ranking*\\n\\n"+"\\n".join(lines)
-    else:
-        text=group_analytics.format_top_members(chat_id,limit=10,period=period)
-        rank=group_analytics.get_member_rank(chat_id,user_id,period=period)
-        if rank["rank"]:
-            text += f"\\n\\n✨ Your position: *#{rank['rank']}* of {rank['total_members']}"
-        else:
-            text += "\\n\\n💬 Send messages here to appear in this ranking."
-    await edit_menu_message(query,text,_ranking_keyboard(),parse_mode="Markdown")
 
 
 async def group_activity_callback(
@@ -7448,6 +7379,10 @@ async def post_init(
             "View profile"
         ),
         BotCommand(
+            "character",
+            "View your Character ID card"
+        ),
+        BotCommand(
             "history",
             "View history"
         ),
@@ -7491,10 +7426,10 @@ async def post_init(
             "help",
             "Show help"
         ),
-        BotCommand("about", "About MoodBloom"),
-        BotCommand("garden", "Open your group magical garden"),
-        BotCommand("chatrank", "View advanced group chat ranking"),
-        BotCommand("character", "View your mood character card"),
+        BotCommand(
+            "about",
+            "About MoodBloom"
+        ),
     ]
 
     # --------------------------------------------------------
@@ -7601,6 +7536,56 @@ async def error_handler(
 
 
 # ============================================================
+# CHARACTER ID CARD + BEHAVIOUR REPUTATION
+# ============================================================
+
+async def character_card(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    if not user or not update.effective_message:
+        return
+    avatar_bytes = None
+    try:
+        photos = await context.bot.get_user_profile_photos(user.id, limit=1)
+        if photos.total_count:
+            photo = photos.photos[0][-1]
+            file = await context.bot.get_file(photo.file_id)
+            buffer = BytesIO()
+            await file.download_to_memory(out=buffer)
+            avatar_bytes = buffer.getvalue()
+    except Exception:
+        avatar_bytes = None
+    card = character_system.render_card(user.id, user.full_name or user.first_name or "Member", avatar_bytes)
+    await update.effective_message.reply_photo(
+        photo=card,
+        caption=("🪪 **Your MoodBloom Character ID**\n"
+                 "Your card evolves with the way you treat people in chat.\n"
+                 "Positive words earn Bloom XP; repeated clear insults can reduce it.\n"
+                 "Use /character anytime to see your latest card."),
+        parse_mode="Markdown",
+    )
+
+
+async def observe_character_chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Fast local phrase matching; no AI call and no public scoring messages."""
+    message = update.effective_message
+    user = update.effective_user
+    chat = update.effective_chat
+    if not message or not user or user.is_bot or not chat or chat.type not in ("group", "supergroup"):
+        return
+    if not message.text or message.text.startswith("/"):
+        return
+    try:
+        result = character_system.observe_message(user.id, user.full_name or user.first_name or "Member", message.text)
+        if result and result.get("level_change", 0) > 0:
+            # Notify only on a level-up, never on every scored message.
+            await message.reply_text(
+                f"🌸 {user.first_name or 'Member'} just reached Character Level {result['after']}! /character",
+            )
+    except Exception as exc:
+        print("Character observer warning:", exc)
+
+
+# ============================================================
 # MAIN
 # ============================================================
 
@@ -7671,6 +7656,11 @@ def main():
         )
         .request(
             HTTPXRequest(
+                connection_pool_size=48,
+                connect_timeout=10,
+                read_timeout=20,
+                write_timeout=20,
+                pool_timeout=5,
                 httpx_kwargs={
                     "verify": telegram_ssl_context,
                 }
@@ -7680,6 +7670,18 @@ def main():
             post_init
         )
         .build()
+    )
+
+    # ========================================================
+    # LIGHTWEIGHT CHARACTER OBSERVER (runs before normal text handlers)
+    # ========================================================
+    application.add_handler(
+        MessageHandler(
+            filters.ChatType.GROUPS & filters.TEXT & ~filters.COMMAND,
+            observe_character_chat,
+            block=False,
+        ),
+        group=-2,
     )
 
     # ========================================================
@@ -7763,6 +7765,13 @@ def main():
         CommandHandler(
             "profile",
             profile
+        )
+    )
+
+    application.add_handler(
+        CommandHandler(
+            "character",
+            character_card
         )
     )
 
@@ -7899,12 +7908,6 @@ def main():
         )
     )
 
-    application.add_handler(CommandHandler("character", character_command))
-    application.add_handler(CommandHandler("mycharacter", character_command))
-    application.add_handler(CommandHandler("chatrank", chat_rank_command))
-    garden.register_handlers(application)
-
-
     # ========================================================
     # CALLBACK HANDLERS
     # ========================================================
@@ -8022,20 +8025,6 @@ def main():
         CallbackQueryHandler(
             group_leaderboard_callback,
             pattern=r"^group_leaderboard$",
-        )
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
-            character_callback,
-            pattern=r"^character_card$",
-        )
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
-            group_rank_callback,
-            pattern=r"^group_rank\|",
         )
     )
 

@@ -17,7 +17,7 @@ DATA_FILE = "data/history.json"
 
 BOT_NAME = "MoodBloom"
 
-VERSION = "5.0 Magical World Edition"
+VERSION = "4.3 Character Identity Edition"
 
 
 

@@ -49,6 +49,7 @@ def home_keyboard():
     return markup([
         [button("😊 Mood", "menu_mood"), button("🌤️ Today", "menu_today")],
         [button("🌸 Bloom", "v4_bloom"), button("👤 Profile", "menu_profile")],
+        [button("🪪 Character ID", "menu_character")],
         [button("🔥 Streak", "menu_streak"), button("🧠 Insights", "menu_insights")],
         [button("👥 Group", "menu_group"), button("🎂 Birthday", "v4_birthdays")],
         [button("⏰ Reminder", "menu_reminder"), button("⚙️ Settings", "menu_settings")],
@@ -406,9 +407,6 @@ def profile_keyboard():
             button("🌱 Journey", "v4_journey"),
         ],
         [
-            button("🌸 Character Card", "character_card"),
-        ],
-        [
             button("🎂 Birthday", "v4_birthdays"),
         ],
         [
@@ -435,9 +433,6 @@ def account_keyboard():
         ],
         [
             button("🌱 Journey", "v4_journey"),
-        ],
-        [
-            button("🌸 Character Card", "character_card"),
         ],
         [
             button("⚙️ Settings", "menu_settings"),
@@ -469,9 +464,6 @@ def streak_keyboard():
             button("🌱 Journey", "v4_journey"),
         ],
         [
-            button("🌸 Character Card", "character_card"),
-        ],
-        [
             button("🏠 Home", "home"),
         ],
     ])
@@ -489,9 +481,6 @@ def achievements_keyboard():
         ],
         [
             button("🌱 Journey", "v4_journey"),
-        ],
-        [
-            button("🌸 Character Card", "character_card"),
         ],
         [
             button("📊 Stats", "menu_stats"),
@@ -653,9 +642,6 @@ def xp_keyboard():
         ],
         [
             button("🌱 Journey", "v4_journey"),
-        ],
-        [
-            button("🌸 Character Card", "character_card"),
         ],
         [
             button("🌸 Bloom", "v4_bloom"),
@@ -919,12 +905,6 @@ def group_keyboard():
         ],
         [
             button("🏆 Rank", "group_leaderboard"),
-            button("⚡ Chat Ranking", "group_rank|all"),
-        ],
-        [
-            button("🌙 World Garden", "garden|home"),
-        ],
-        [
             button("🔥 Streak", "group_streak"),
         ],
         [
@@ -932,7 +912,6 @@ def group_keyboard():
             button("🎮 Fun", "group_games"),
         ],
         [
-            button("🌙 World Garden", "garden|home"),
             button("✨ Question", "group_question"),
         ],
         [

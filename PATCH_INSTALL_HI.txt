@@ -1,0 +1,32 @@
+MOODBLOOM CHARACTER ID PATCH (v4.3)
+
+1) Bot ko stop karein.
+2) Is patch ZIP ke files ko apne existing MoodBloom folder me extract/replace karein.
+3) character_system.py nayi file hai; ise project root me rehne dein.
+4) Pillow install/upgrade karein: pip install -r requirements.txt
+   (requirements.txt me Pillow pehle se listed hai.)
+5) Bot restart karein.
+
+USE:
+- /character : personal photo-style Character ID card
+- Home dashboard > Character ID shortcut
+- Group messages me positive/respectful phrase se +5 Bloom XP
+- Repeated explicit insult phrase se -3 XP
+
+SCORING GUARDS:
+- Same phrase ek din me dobara points nahi deta.
+- Maximum 6 positive aur 3 negative scoring events per user per day.
+- Bot har message par reply nahi karta; level-up par hi group notice deta hai.
+- Message text store nahi hota; sirf points, category aur event date store hoti hai.
+- Scoring phrase list local/editable hai; ye real personality/psychological assessment nahi.
+
+DATA:
+- Naya progress file automatically data/character_profiles.json me banega.
+- Apna existing .env aur poora data/ folder bilkul preserve karein.
+- Is patch ZIP me .env ya data files included nahi hain.
+
+RESPONSE SPEED:
+- Character observer local phrase matching karta hai; external AI/API call nahi karta.
+- Observer non-blocking handler me hai; isliye normal text handlers ko wait nahi karna chahiye.
+- Telegram HTTP connection pool/timeouts tune kiye gaye hain.
+- Agar bot fir bhi slow ho, hosting CPU/RAM, network latency, Telegram API timeout, polling logs, aur slow handlers/scheduler ko separately profile karna hoga. Ye patch hosting/network delay ko guarantee ke saath eliminate nahi kar sakta.
