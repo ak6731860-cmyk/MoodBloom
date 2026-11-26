@@ -1,4 +1,3 @@
-from pathlib import Path
 import character_system as cs
 
 
@@ -26,7 +25,9 @@ def test_negative_phrase_deducts_but_never_below_zero(tmp_path, monkeypatch):
     assert cs.get_profile(102)["xp"] == 0
 
 
-def test_card_is_png(tmp_path, monkeypatch):
+def test_card_is_png_and_keeps_stylized_unicode_name(tmp_path, monkeypatch):
     monkeypatch.setattr(cs, "DATA", tmp_path / "profiles.json")
-    output = cs.render_card(103, "Tester")
+    fancy = "꧁༺ 𝓐𝓷𝓴𝓲𝓽 ✦ ᴷᴵᴺᴳ ♛ ༻꧂"
+    output = cs.render_card(103, fancy)
     assert output.getvalue().startswith(b"\x89PNG\r\n\x1a\n")
+    assert cs.get_profile(103)["name"] == fancy
