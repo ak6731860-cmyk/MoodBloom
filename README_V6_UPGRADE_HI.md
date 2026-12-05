@@ -1,0 +1,77 @@
+# MoodBloom V6 — Owner Control + Premium Character Edition
+
+## Pehle problem kya thi?
+Purane update ne `bot.py` / `config.py` overwrite kar diya tha, isliye ye sab gayab ho gaya tha:
+`/cast`, `/owner`, `/ownerstats`, `/myid`, `OWNER_ID`, `/mystery`, `/grouphelp`, `/chatrank`, `/garden`
+(garden bot.py mein import hi nahi hota tha). Aur kuch bugs bhi the jo ab fix hain (neeche list hai).
+
+## Setup (2 minute)
+1. `pip install -r requirements.txt`
+2. Bot ko `/myid` bhejo -> apna numeric ID milega.
+3. `.env` mein likho: `OWNER_ID=<aapka id>` (co-owner: `OWNER_IDS=111,222`)
+4. Bot restart karo, phir owner ko ek baar `/start` bhejna (taaki owner ka command menu set ho).
+5. Group mein bot ko **admin** banao (join/leave cards 100% tab chalte hain).
+
+## Owner commands (sirf owner)
+| Command | Kaam |
+|---|---|
+| `/owner` | Owner panel (stats, groups, users, backup, health, ban list, cast log) |
+| `/ownerstats` | Users, groups, members, messages, check-ins, reminders, uptime |
+| `/cast` | Broadcast. Text: `/cast hello` · **Reply**: kisi bhi photo/video/GIF/file/voice/sticker/poll par `/cast` · **Caption**: photo/video bhejo, caption `/cast text` |
+| `/groups` `/users` | Registered groups / users (pages) |
+| `/backup` | `data/` ka zip DM mein |
+| `/health` | Uptime, API latency, data size, jobs |
+| `/ban` `/unban` `/banned` | User ko bot se block/unblock (reply ya ID) |
+| `/leavegroup <id>` | Bot ko group se nikalo |
+| `/myid` `/id` | Sabke liye: apna / replied user ka ID |
+
+Cast safety: preview -> **Users / Groups / Everyone** -> 🧪 Test (sirf aapko) -> 📌 Pin option -> live progress -> 🛑 Stop. Report aur last 20 casts ka log milta hai.
+
+## Story hata di gayi
+`story_engine.py`, story buttons, `/story`, `/groupstory`, group story, content-engine ka story data aur "Story Ticket" reward — sab remove. Purani saved `stories.json` / `story_ticket` bhi auto-clean hote hain.
+
+## Mystery Club (polish)
+`/mystery` -> hub: rank, solved, points, streak, 🟢Easy/🟡Medium/🔴Hard, Browse, Top Detectives.
+Poora answer text message mein, buttons sirf Ⓐ Ⓑ Ⓒ. 2 tries + 1 hint, points sirf pehli baar (farming nahi), XP bhi milta hai.
+Group mein pehla sahi jawab jeetta hai; galat try sirf us user ko private toast dikhta hai.
+(Maine "mystery ko bhi polish" ko "mystery rakho aur behtar banao" samjha, remove nahi kiya.)
+
+## Reminders
+- **Kisi ko bheja hua reminder**: message mein saaf likha aata hai `From: <sender naam> (@username)`, aur normal sound/vibration ke saath jata hai (`disable_notification=False`) — kabhi silent nahi.
+- DM nahi ja sakta (user ne bot start nahi kiya) aur reminder group se bana tha -> bot group mein usse **@mention** karke bhej deta hai.
+- Recipient ke buttons: ✅ Done · ⏰ +10 min · 🚫 Block this sender (`/unblockreminders` se undo).
+- Sender ko silent "delivered" receipt milti hai.
+- Naye: `/remindme 18:30 | Paani peena`, `in 30m`, `2h30m`, `6pm`, `tomorrow 9am`; group mein kisi ke message par reply karke `/remindto in 30m | Call karna`; 🔁 Daily/Weekly repeat.
+- Spam se bachne ke liye ek insaan max 15 pending reminders doosron ko bhej sakta hai.
+- Fix: reminder banate waqt dispatcher purana data overwrite kar deta tha (naya reminder gayab ho sakta tha); group mein reminder flow atak jata tha; custom-reminder text handler kabhi chalta hi nahi tha (study handler ke saath same group). `/cancel` ab bot ke saare setup flows cancel karta hai.
+
+> Telegram limit: agar recipient ne **chat khud mute** ki hai to bot us mute ko override nahi kar sakta. Bot sirf notification ON ke saath bhejta hai (aur group fallback mein @mention, jo mute group mein bhi aksar alert deta hai).
+
+## Welcome / Goodbye + Character Card
+Join par welcome text + premium card (member number ke saath); leave/remove par goodbye + farewell card.
+Service message **aur** chat_member update dono sunta hai, duplicate nahi bhejta.
+`/welcome` studio (admin): Welcome / Goodbye / Card ON-OFF, preview, `/setwelcome`, `/setgoodbye`, `/resetwelcome`.
+Placeholders: `{name} {mention} {group} {count}`. Group `/group` -> Admin ke toggles ab sach mein kaam karte hain.
+
+## Character card
+Rank ke hisaab se 6 colour themes (Rose, Aqua, Gold, Violet, Indigo, Legend), glass panels, gradient ring, level medal, XP bar, vector icons.
+~1 sec mein render hota hai aur event loop block nahi karta (pehle pixel-loop ~2 sec block karta tha).
+Windows/Linux/Mac fonts auto-detect; custom font chahiye to `assets/fonts/` mein `.ttf` daalo.
+
+## Group
+`/chatrank` (Today/Week/Month/All + "meri rank"), `/grouphelp`, `/garden`, group dashboard mein Chat Rank / Mystery / Garden / Welcome Studio buttons.
+Group birthdays ab aaj ke din usi group mein announce hote hain. Personal birthday menu ab dusron ke birthdays nahi dikhata (privacy fix).
+
+## Aur bugs jo fix hue
+- ~53 jagah menu text mein literal `\n` dikhta tha (goals, rewards, XP, analytics, settings, garden).
+- `/settings` command registered hi nahi tha.
+- `/mycharacter` (mood reflection) wapas.
+- Group admin toggles memory mein the aur restart par reset hote the -> ab `data/ptb_persistence.pkl` mein save.
+- Duplicate `quote/motivate/random` handlers hataye.
+- Command menus ab alag: private, group, aur owner ke liye owner-only list.
+
+## Tests
+`pytest` chalao: 69 tests (owner cast, welcome, mystery, reminders, UI routes, ...).
+
+## Dhyan do
+Is environment mein internet nahi tha, isliye bot asli Telegram se connect karke test nahi hua. Saare modules compile/import hue, `main()` stub PTB ke saath chali (71 commands registered) aur 69 tests pass hue. Pehli baar live chalane par `/myid`, `/owner`, `/cast` (🧪 Test), aur ek test group mein join/leave check kar lena.

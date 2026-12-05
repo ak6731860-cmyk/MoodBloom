@@ -920,9 +920,58 @@ async def send_birthday_notifications(
                 error,
             )
 
+    # ----------------------------------------------------
+    # Group birthdays: announced ONLY inside their own group
+    # ----------------------------------------------------
+
+    group_success = 0
+
+    for group in _get_groups():
+
+        try:
+
+            group_id = group.get("chat_id")
+
+            if not group_id:
+                continue
+
+            todays = birthdays.get_group_today_birthdays(group_id)
+
+            if not todays:
+                continue
+
+            names = []
+
+            for record in todays:
+                try:
+                    names.append(birthdays.get_display_name(record))
+                except Exception:
+                    names.append("a member")
+
+            if len(names) == 1:
+                headline = f"🎂 Today is {names[0]}'s birthday! 🎉"
+            else:
+                headline = "🎂 Birthdays today: " + ", ".join(names) + " 🎉"
+
+            text = (
+                f"{headline}\n\n"
+                "🌸 Sab milke wish karte hain — Happy Birthday! "
+                "May your day be full of happiness and beautiful moments! ✨"
+            )
+
+            if await _send_message(context, group_id, text):
+                group_success += 1
+
+        except Exception as error:
+            print(
+                "🎂 Group birthday notification error "
+                f"({group.get('chat_id')}):",
+                error,
+            )
+
     print(
         "🎂 Birthday notifications completed | "
-        f"Sent: {success} | Skipped: {skipped}"
+        f"Sent: {success} | Skipped: {skipped} | Groups: {group_success}"
     )
 
 

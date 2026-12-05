@@ -13,11 +13,47 @@ if not BOT_TOKEN:
 
 TIMEZONE = ZoneInfo("Asia/Kolkata")
 
+
+# ------------------------------------------------------------
+# OWNER ACCESS
+# ------------------------------------------------------------
+# Put your own numeric Telegram user ID in .env:
+#   OWNER_ID=123456789
+# More than one owner/co-owner is allowed:
+#   OWNER_IDS=123456789,987654321
+# Send /myid to the bot if you do not know your numeric ID.
+
+def _parse_owner_ids(*raw_values):
+    found = []
+    for raw in raw_values:
+        for part in str(raw or "").replace(";", ",").replace(" ", ",").split(","):
+            part = part.strip()
+            if part.lstrip("-").isdigit() and int(part) > 0:
+                value = int(part)
+                if value not in found:
+                    found.append(value)
+    return found
+
+
+_OWNER_LIST = _parse_owner_ids(os.getenv("OWNER_ID"), os.getenv("OWNER_IDS"))
+
+# Primary owner (0 means "not configured").
+OWNER_ID = _OWNER_LIST[0] if _OWNER_LIST else 0
+OWNER_IDS = frozenset(_OWNER_LIST)
+
+
+def is_owner(user_id):
+    """True only for IDs listed in OWNER_ID / OWNER_IDS."""
+    try:
+        return int(user_id) in OWNER_IDS
+    except (TypeError, ValueError):
+        return False
+
 DATA_FILE = "data/history.json"
 
 BOT_NAME = "MoodBloom"
 
-VERSION = "4.3 Character Identity Edition"
+VERSION = "6.0 Owner Control + Premium Character Edition"
 
 
 

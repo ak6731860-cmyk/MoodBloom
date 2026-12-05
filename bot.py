@@ -9,6 +9,9 @@ from io import BytesIO
 from telegram import (
     Update,
     BotCommand,
+    BotCommandScopeAllGroupChats,
+    BotCommandScopeAllPrivateChats,
+    BotCommandScopeChat,
 )
 
 from telegram.ext import (
@@ -18,6 +21,8 @@ from telegram.ext import (
     ContextTypes,
     MessageHandler,
     TypeHandler,
+    PicklePersistence,
+    PersistenceInput,
     filters,
 )
 from telegram.request import HTTPXRequest
@@ -43,10 +48,13 @@ import character_system
 
 # New MoodBloom engines
 import bloom_engine
-import story_engine
 import mystery_engine
 import reward_engine
 import group_engine
+import owner_tools
+import welcome_engine
+import group_extras
+import garden
 
 # ============================================================
 # SETTINGS
@@ -307,32 +315,29 @@ async def show_birthday_menu(
             "🎂 You haven't added your birthday yet."
         )
 
-    next_birthday = birthdays.get_next_birthday()
-
-    if next_birthday:
-
-        name = birthdays.get_display_name(next_birthday)
-        days = next_birthday.get("days_until", 0)
-
-        if days == 0:
-            upcoming_line = f"🎉 Today is {name}'s birthday!"
+    # Privacy: show ONLY the viewer's own countdown (never other users' birthdays).
+    if record:
+        try:
+            days = birthdays.days_until_birthday(int(record.get("month")), int(record.get("day")))
+        except (TypeError, ValueError):
+            days = None
+        if days is None:
+            upcoming_line = "🎂 Birthday saved."
+        elif days == 0:
+            upcoming_line = "🎉 Your birthday is today! Happy Birthday! 🎂"
         elif days == 1:
-            upcoming_line = f"🌸 Tomorrow is {name}'s birthday!"
+            upcoming_line = "🌸 Your birthday is tomorrow!"
         else:
-            upcoming_line = (
-                f"⏳ Next up: {name} in {days} days"
-            )
-
+            upcoming_line = f"⏳ Your birthday is in {days} days."
     else:
-        upcoming_line = "📅 No upcoming birthdays yet."
+        upcoming_line = "📅 Add your birthday and I'll wish you on the day. 🌸"
 
     text = (
         "🎂 BIRTHDAYS\n"
         "━━━━━━━━━━━━━━━━━━\n\n"
         f"{status_line}\n\n"
         f"{upcoming_line}\n\n"
-        "Manage your birthday and see who's celebrating "
-        "soon. 🌸"
+        "Manage your birthday here. Group birthdays are shown only inside that group. 🌸"
     )
 
     keyboard = keyboards.birthday_keyboard()
@@ -1961,25 +1966,25 @@ async def handle_v4_callback(
     if data == "v4_goal_history":
         items = goals.get_goal_history(user_id, 10)
         if not items:
-            text = "📜 GOAL HISTORY\\n\\nAbhi saved daily goal history nahi hai. Daily goals complete karte raho."
+            text = "📜 GOAL HISTORY\n\nAbhi saved daily goal history nahi hai. Daily goals complete karte raho."
         else:
             lines = [
                 f"📅 {item.get('date', '?')} — {item.get('completed', 0)}/{item.get('total', 0)} goals ({item.get('percentage', 0)}%)"
                 for item in items
             ]
-            text = "📜 RECENT GOAL HISTORY\\n\\n" + "\\n".join(lines)
+            text = "📜 RECENT GOAL HISTORY\n\n" + "\n".join(lines)
         await query.edit_message_text(text, reply_markup=keyboards.goals_action_keyboard())
         return
 
     if data == "v4_goal_stats":
         stats = goals.get_goal_stats(user_id)
         text = (
-            "📊 GOAL STATISTICS\\n\\n"
-            f"✅ Completed overall: {stats.get('total_completed', 0)}\\n"
-            f"📅 Today: {stats.get('today_completed', 0)}/{stats.get('today_total', 0)}\\n"
-            f"🎯 Remaining: {stats.get('today_remaining', 0)}\\n"
-            f"📈 Completion: {stats.get('today_percentage', 0)}%\\n"
-            f"✨ XP earned today: {stats.get('xp_earned_today', 0)}\\n"
+            "📊 GOAL STATISTICS\n\n"
+            f"✅ Completed overall: {stats.get('total_completed', 0)}\n"
+            f"📅 Today: {stats.get('today_completed', 0)}/{stats.get('today_total', 0)}\n"
+            f"🎯 Remaining: {stats.get('today_remaining', 0)}\n"
+            f"📈 Completion: {stats.get('today_percentage', 0)}%\n"
+            f"✨ XP earned today: {stats.get('xp_earned_today', 0)}\n"
             f"🔥 Streak: {stats.get('current_streak', 0)} days (best {stats.get('longest_streak', 0)})"
         )
         await query.edit_message_text(text, reply_markup=keyboards.goals_action_keyboard())
@@ -1988,9 +1993,9 @@ async def handle_v4_callback(
     if data == "v4_goal_streak":
         streak = goals.get_goal_streak(user_id)
         await query.edit_message_text(
-            "🔥 GOAL STREAK\\n\\n"
-            f"Current streak: {streak.get('current', 0)} days\\n"
-            f"Longest streak: {streak.get('longest', 0)} days\\n"
+            "🔥 GOAL STREAK\n\n"
+            f"Current streak: {streak.get('current', 0)} days\n"
+            f"Longest streak: {streak.get('longest', 0)} days\n"
             f"Last completed: {streak.get('last_completed_date') or 'Not yet'}",
             reply_markup=keyboards.goals_action_keyboard(),
         )
@@ -2003,7 +2008,7 @@ async def handle_v4_callback(
     if data == "v4_reward_history":
         items = rewards.get_reward_history(user_id, 10)
         if not items:
-            text = "📜 REWARD HISTORY\\n\\nAbhi koi reward claim history nahi hai."
+            text = "📜 REWARD HISTORY\n\nAbhi koi reward claim history nahi hai."
         else:
             lines = []
             for item in items:
@@ -2011,16 +2016,16 @@ async def handle_v4_callback(
                 lines.append(
                     f"📅 {item.get('date', '?')} — {reward.get('title', item.get('title', 'Daily reward'))} (+{item.get('xp', reward.get('xp', 0))} XP)"
                 )
-            text = "📜 RECENT REWARDS\\n\\n" + "\\n".join(lines)
+            text = "📜 RECENT REWARDS\n\n" + "\n".join(lines)
         await query.edit_message_text(text, reply_markup=keyboards.reward_stats_keyboard())
         return
 
     if data == "v4_reward_streak":
         streak = rewards.get_reward_streak(user_id)
         await query.edit_message_text(
-            "🔥 REWARD STREAK\\n\\n"
-            f"Current streak: {streak.get('current', 0)} days\\n"
-            f"Longest streak: {streak.get('longest', 0)} days\\n"
+            "🔥 REWARD STREAK\n\n"
+            f"Current streak: {streak.get('current', 0)} days\n"
+            f"Longest streak: {streak.get('longest', 0)} days\n"
             f"Last claim: {streak.get('last_claim_date') or 'Not yet'}",
             reply_markup=keyboards.reward_stats_keyboard(),
         )
@@ -2033,10 +2038,10 @@ async def handle_v4_callback(
     if data == "v4_xp_history":
         progress = xp_system.get_progress(user_id)
         await query.edit_message_text(
-            "⭐ XP PROGRESS\\n\\n"
-            f"Total XP: {progress.get('xp', 0)}\\n"
-            f"Level: {progress.get('level', 1)}\\n"
-            f"Progress to next level: {progress.get('progress', 0)}%\\n"
+            "⭐ XP PROGRESS\n\n"
+            f"Total XP: {progress.get('xp', 0)}\n"
+            f"Level: {progress.get('level', 1)}\n"
+            f"Progress to next level: {progress.get('progress', 0)}%\n"
             f"Remaining XP: {progress.get('remaining', 0)}",
             reply_markup=keyboards.xp_keyboard(),
         )
@@ -2049,11 +2054,11 @@ async def handle_v4_callback(
     if data == "v4_analytics_settings":
         history = database.get_user_history(user_id)
         text = (
-            "📊 ANALYTICS OVERVIEW\\n\\n"
-            f"💭 Total check-ins: {analytics.total_checkins(history)}\\n"
-            f"📅 Days tracked: {analytics.unique_days(history)}\\n"
-            f"🔥 Current streak: {analytics.current_streak(history)} days\\n"
-            f"🏆 Best streak: {analytics.best_streak(history)} days\\n"
+            "📊 ANALYTICS OVERVIEW\n\n"
+            f"💭 Total check-ins: {analytics.total_checkins(history)}\n"
+            f"📅 Days tracked: {analytics.unique_days(history)}\n"
+            f"🔥 Current streak: {analytics.current_streak(history)} days\n"
+            f"🏆 Best streak: {analytics.best_streak(history)} days\n"
             f"💖 Favourite mood: {analytics.favorite_mood(history) or 'Not enough data'}"
         )
         await query.edit_message_text(
@@ -3833,6 +3838,14 @@ async def help_command(
         "📤 */export* — Export mood history\n"
         "🗑️ */clear* — Clear your history\n"
         "🏠 */menu* — Open dashboard\n"
+        "🪪 */character* — Your Character ID card\n"
+        "🕵️ */mystery* — Mystery Club\n"
+        "🌱 */garden* — Bloom Garden\n"
+        "⏰ */reminders* — Reminder Studio (send reminders to people too)\n"
+        "⚡ */remindme* — Quick reminder, e.g. 18:30 | text\n"
+        "🆔 */myid* — Your Telegram ID\n"
+        "🚫 */cancel* — Cancel current setup\n"
+        "👥 */grouphelp* — Group guide\n"
         "ℹ️ */about* — About MoodBloom\n"
     )
 
@@ -4759,7 +4772,7 @@ async def handle_menu(
     if action == "menu_settings":
         await edit_menu_message(
             query,
-            "⚙️ MOODBLOOM SETTINGS\\n\\nManage notifications, personal reminders, birthdays, goals, timezone information, and history.",
+            "⚙️ MOODBLOOM SETTINGS\n\nManage notifications, personal reminders, birthdays, goals, timezone information, and history.",
             keyboards.settings_keyboard(),
         )
         return
@@ -4767,7 +4780,7 @@ async def handle_menu(
     if action == "settings_timezone":
         await edit_menu_message(
             query,
-            "🌐 TIMEZONE SETTINGS\\n\\nMoodBloom currently uses India Standard Time (Asia/Kolkata, UTC+05:30).\\nAll custom reminder dates and times are interpreted in IST.",
+            "🌐 TIMEZONE SETTINGS\n\nMoodBloom currently uses India Standard Time (Asia/Kolkata, UTC+05:30).\nAll custom reminder dates and times are interpreted in IST.",
             keyboards.back_keyboard(),
         )
         return
@@ -4775,7 +4788,7 @@ async def handle_menu(
     if action == "help_notifications":
         await edit_menu_message(
             query,
-            "🔔 NOTIFICATIONS & REMINDERS\\n\\nUse /reminders to create unlimited one-time reminders, choose a date and time, and optionally send a reminder to another user. Personal reminders and group reminders are stored separately.",
+            "🔔 NOTIFICATIONS & REMINDERS\n\nUse /reminders to create unlimited one-time reminders, choose a date and time, and optionally send a reminder to another user. Personal reminders and group reminders are stored separately.",
             keyboards.back_keyboard(),
         )
         return
@@ -4783,7 +4796,7 @@ async def handle_menu(
     if action == "menu_clear":
         await edit_menu_message(
             query,
-            "🧹 RESET MOODBLOOM HISTORY?\\n\\nThis clears your personal mood-check-in history. Other users and group data are not affected. This cannot be undone.",
+            "🧹 RESET MOODBLOOM HISTORY?\n\nThis clears your personal mood-check-in history. Other users and group data are not affected. This cannot be undone.",
             keyboards.clear_confirmation_keyboard(),
         )
         return
@@ -6647,100 +6660,6 @@ async def group_admin_callback(
     )
 
 
-async def group_welcome_callback(
-    update,
-    context,
-):
-
-    query = update.callback_query
-
-    await safe_answer(query)
-
-    if not await require_group(
-        update,
-        context,
-    ):
-        return
-
-    if not await is_group_admin(
-        update,
-        context,
-    ):
-
-        await edit_menu_message(
-            query,
-            messages.admin_only_message(),
-            keyboards.group_keyboard(),
-        )
-
-        return
-
-    groups, group = load_current_group(
-        update
-    )
-
-    action = query.data
-
-    if action == "welcome_enable":
-
-        group_data.set_welcome_enabled(
-            groups,
-            update.effective_chat.id,
-            True,
-            group.get(
-                "name",
-                "This Group"
-            ),
-        )
-
-        text = messages.group_success(
-            "Welcome Enabled",
-            (
-                "New members will receive "
-                "a MoodBloom welcome message. 👋"
-            ),
-        )
-
-    elif action == "welcome_disable":
-
-        group_data.set_welcome_enabled(
-            groups,
-            update.effective_chat.id,
-            False,
-            group.get(
-                "name",
-                "This Group"
-            ),
-        )
-
-        text = messages.group_success(
-            "Welcome Disabled",
-            (
-                "Automatic welcome messages "
-                "are now disabled."
-            ),
-        )
-
-    else:
-
-        text = messages.group_welcome(
-            query.from_user.first_name
-            or "New Member",
-            group.get(
-                "name",
-                "our group"
-            ),
-        )
-
-    group_data.save_groups(
-        groups
-    )
-
-    await edit_menu_message(
-        query,
-        text,
-        keyboards.group_welcome_keyboard(),
-    )
 
 
 async def group_reminder_callback(
@@ -7109,133 +7028,11 @@ def restore_group_reminders(
     )
 
 
-async def handle_group_welcome_event(
-    update,
-    context,
-):
-
-    if (
-        not update.message
-        or not update.message.new_chat_members
-        or not is_group_chat(update)
-    ):
-
-        return
-
-    groups, group = load_current_group(
-        update
-    )
-
-    if not group_data.is_welcome_enabled(
-        groups,
-        update.effective_chat.id,
-    ):
-
-        return
-
-    for member in update.message.new_chat_members:
-
-        if member.is_bot:
-            continue
-
-        group_data.add_member(
-            groups,
-            update.effective_chat.id,
-            member.id,
-            member.username,
-            member.first_name,
-            group.get(
-                "name",
-                "This Group"
-            ),
-        )
-
-        await update.message.reply_text(
-            messages.group_welcome(
-                member.first_name
-                or member.username
-                or "New Member",
-                group.get(
-                    "name",
-                    "our group"
-                ),
-            ),
-        )
-
-    group_data.save_groups(
-        groups
-    )
 
 # ============================================================
 # GROUP GOODBYE / MEMBER LEFT
 # ============================================================
 
-async def handle_group_goodbye_event(
-    update,
-    context,
-):
-    """
-    Sends a short goodbye message when a member leaves
-    a MoodBloom group.
-    """
-
-    if (
-        not update.message
-        or not update.message.left_chat_member
-        or not is_group_chat(update)
-    ):
-        return
-
-    member = update.message.left_chat_member
-
-    # Never send goodbye for bots
-    if member.is_bot:
-        return
-
-    groups, group = load_current_group(update)
-
-    # Remove member from MoodBloom group data
-    try:
-        if hasattr(group_data, "remove_member"):
-            group_data.remove_member(
-                groups,
-                update.effective_chat.id,
-                member.id,
-            )
-            group_data.save_groups(groups)
-
-    except Exception as error:
-        print(
-            "Group goodbye member cleanup error:",
-            error,
-        )
-
-    name = (
-        member.first_name
-        or member.username
-        or "Member"
-    )
-
-    group_name = group.get(
-        "name",
-        update.effective_chat.title
-        or "our group",
-    )
-
-    text = messages.group_goodbye(
-        name,
-        group_name,
-        group.get("settings", {}).get("goodbye_message"),
-    )
-
-    try:
-        await update.message.reply_text(text)
-
-    except Exception as error:
-        print(
-            "Group goodbye message error:",
-            error,
-        )
 
 
 async def handle_group_text(
@@ -7295,6 +7092,94 @@ async def handle_group_text(
 # BOT COMMANDS / POST INIT
 # ============================================================
 
+# ============================================================
+# TELEGRAM COMMAND MENUS (private / group / owner scopes)
+# ============================================================
+
+PRIVATE_COMMANDS = [
+    ("start", "Open MoodBloom"),
+    ("menu", "Open dashboard"),
+    ("mood", "Record your mood"),
+    ("daily", "Today's overview"),
+    ("character", "Your Character ID card"),
+    ("mycharacter", "Your mood character reflection"),
+    ("mystery", "Mystery Club"),
+    ("garden", "Bloom Garden"),
+    ("reminders", "Reminder Studio"),
+    ("remindme", "Quick reminder: /remindme 18:30 | text"),
+    ("bloom", "Open Bloom Journey"),
+    ("goals", "View daily goals"),
+    ("reward", "Claim daily reward"),
+    ("birthday", "Manage your birthday"),
+    ("study", "Start a study session"),
+    ("notifications", "Notification settings"),
+    ("settings", "Settings"),
+    ("stats", "View statistics"),
+    ("chart", "Mood chart"),
+    ("weekly", "Weekly summary"),
+    ("insights", "Smart insights"),
+    ("profile", "View profile"),
+    ("history", "View history"),
+    ("streak", "View streak"),
+    ("achievements", "View achievements"),
+    ("quote", "Get a quote"),
+    ("motivate", "Get motivation"),
+    ("export", "Export mood history"),
+    ("myid", "Show your Telegram ID"),
+    ("cancel", "Cancel current setup"),
+    ("help", "Show help"),
+    ("about", "About MoodBloom"),
+]
+
+GROUP_COMMANDS = [
+    ("group", "Group dashboard"),
+    ("chatrank", "Most active members"),
+    ("groupmood", "Group mood"),
+    ("groupfun", "Group fun"),
+    ("groupquestion", "Group question"),
+    ("mystery", "Mystery Club"),
+    ("garden", "Group garden"),
+    ("character", "Your Character ID card"),
+    ("remindme", "Remind yourself"),
+    ("remindto", "Reply to someone to remind them"),
+    ("reminders", "Reminder Studio"),
+    ("welcome", "Welcome & Goodbye Studio (admins)"),
+    ("groupbirthday", "Group birthdays"),
+    ("grouphelp", "Group guide"),
+    ("myid", "Show IDs"),
+    ("help", "Show help"),
+]
+
+
+async def register_bot_commands(bot):
+    """Publish command menus: private chats, groups, and owner-only commands for the owner."""
+    try:
+        await bot.set_my_commands([BotCommand(c, d) for c, d in PRIVATE_COMMANDS], scope=BotCommandScopeAllPrivateChats())
+        await bot.set_my_commands([BotCommand(c, d) for c, d in PRIVATE_COMMANDS])
+        await bot.set_my_commands([BotCommand(c, d) for c, d in GROUP_COMMANDS], scope=BotCommandScopeAllGroupChats())
+    except Exception as error:
+        print("Command registration error:", error)
+    for owner_id in config.OWNER_IDS:
+        try:
+            await bot.set_my_commands(
+                [BotCommand(c, d) for c, d in owner_tools.OWNER_COMMANDS + [x for x in PRIVATE_COMMANDS if x[0] != "myid"]][:100],
+                scope=BotCommandScopeChat(chat_id=owner_id),
+            )
+        except Exception as error:
+            print(f"Owner command menu skipped for {owner_id} (owner must /start the bot once):", error)
+
+
+async def settings_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/settings — same screen as the Settings button."""
+    message = update.effective_message
+    if not message:
+        return
+    await message.reply_text(
+        "⚙️ MOODBLOOM SETTINGS\n\nManage notifications, personal reminders, birthdays, goals, timezone information, and history.",
+        reply_markup=keyboards.settings_keyboard(),
+    )
+
+
 async def post_init(
     application: Application,
 ):
@@ -7305,149 +7190,7 @@ async def post_init(
     and starts the morning-wish scheduler.
     """
 
-    commands = [
-        BotCommand(
-            "start",
-            "Open MoodBloom"
-        ),
-        BotCommand(
-            "menu",
-            "Open dashboard"
-        ),
-        BotCommand(
-            "bloom",
-            "Open Bloom Journey"
-        ),
-        BotCommand(
-            "goals",
-            "View daily goals"
-        ),
-        BotCommand(
-            "reward",
-            "Claim daily reward"
-        ),
-        BotCommand(
-            "birthday",
-            "Manage your birthday"
-        ),
-        BotCommand(
-            "groupbirthday",
-            "Add birthday for this group"
-        ),
-        BotCommand(
-            "study",
-            "Start a study session"
-        ),
-        BotCommand(
-            "notifications",
-            "Manage notification settings"
-        ),
-        BotCommand(
-            "mood",
-            "Record your mood"
-        ),
-        BotCommand(
-            "daily",
-            "Today's overview"
-        ),
-        BotCommand(
-            "stats",
-            "View statistics"
-        ),
-        BotCommand(
-            "chart",
-            "View mood chart"
-        ),
-        BotCommand(
-            "weekly",
-            "Weekly summary"
-        ),
-        BotCommand(
-            "weeklychart",
-            "Weekly chart"
-        ),
-        BotCommand(
-            "insights",
-            "Smart insights"
-        ),
-        BotCommand(
-            "forecast",
-            "Mood pattern forecast"
-        ),
-        BotCommand(
-            "profile",
-            "View profile"
-        ),
-        BotCommand(
-            "character",
-            "View your Character ID card"
-        ),
-        BotCommand(
-            "history",
-            "View history"
-        ),
-        BotCommand(
-            "streak",
-            "View streak"
-        ),
-        BotCommand(
-            "achievements",
-            "View achievements"
-        ),
-        BotCommand(
-            "quote",
-            "Get a quote"
-        ),
-        BotCommand(
-            "motivate",
-            "Get motivation"
-        ),
-        BotCommand(
-            "random",
-            "Random content"
-        ),
-        BotCommand(
-            "remind",
-            "Set daily reminder"
-        ),
-        BotCommand(
-            "remindoff",
-            "Disable reminder"
-        ),
-        BotCommand(
-            "export",
-            "Export mood history"
-        ),
-        BotCommand(
-            "clear",
-            "Clear mood history"
-        ),
-        BotCommand(
-            "help",
-            "Show help"
-        ),
-        BotCommand(
-            "about",
-            "About MoodBloom"
-        ),
-    ]
-
-    # --------------------------------------------------------
-    # Telegram commands
-    # --------------------------------------------------------
-
-    try:
-
-        await application.bot.set_my_commands(
-            commands
-        )
-
-    except Exception as error:
-
-        print(
-            "Command registration error:",
-            error
-        )
+    await register_bot_commands(application.bot)
 
     # --------------------------------------------------------
     # Restore user reminders
@@ -7540,29 +7283,22 @@ async def error_handler(
 # ============================================================
 
 async def character_card(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/character — premium Character ID card (rendered off the event loop)."""
     user = update.effective_user
-    if not user or not update.effective_message:
+    message = update.effective_message
+    if not user or not message:
         return
-    avatar_bytes = None
-    try:
-        photos = await context.bot.get_user_profile_photos(user.id, limit=1)
-        if photos.total_count:
-            photo = photos.photos[0][-1]
-            file = await context.bot.get_file(photo.file_id)
-            buffer = BytesIO()
-            await file.download_to_memory(out=buffer)
-            avatar_bytes = buffer.getvalue()
-    except Exception:
-        avatar_bytes = None
-    card = character_system.render_card(user.id, user.full_name or user.first_name or "Member", avatar_bytes)
-    await update.effective_message.reply_photo(
-        photo=card,
-        caption=("🪪 **Your MoodBloom Character ID**\n"
-                 "Your card evolves with the way you treat people in chat.\n"
-                 "Positive words earn Bloom XP; repeated clear insults can reduce it.\n"
-                 "Use /character anytime to see your latest card."),
-        parse_mode="Markdown",
+    caption = (
+        "🪪 Your MoodBloom Character ID\n"
+        "Your card evolves with the way you treat people in chat.\n"
+        "Positive words earn Bloom XP; repeated clear insults can reduce it.\n"
+        "Use /character anytime to see your latest card."
     )
+    card = await welcome_engine.render_member_card(context.bot, user, "id", "")
+    if card:
+        await message.reply_photo(photo=BytesIO(card), caption=caption)
+    else:
+        await message.reply_text("⚠️ Card abhi render nahi ho paya. Thodi der baad /character try karo.")
 
 
 async def observe_character_chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -7588,6 +7324,29 @@ async def observe_character_chat(update: Update, context: ContextTypes.DEFAULT_T
 # ============================================================
 # MAIN
 # ============================================================
+
+def build_persistence():
+    """Persist chat/user/bot data (group toggles, flows, mystery state) across restarts."""
+    import pickle
+    path = Path(config.DATA_FILE).parent / "ptb_persistence.pkl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        try:
+            with open(path, "rb") as handle:
+                pickle.load(handle)
+        except Exception as error:
+            broken = path.with_suffix(".broken")
+            print(f"⚠️ Persistence file unreadable ({error}); moved to {broken.name}")
+            try:
+                path.replace(broken)
+            except OSError:
+                pass
+    return PicklePersistence(
+        filepath=path,
+        store_data=PersistenceInput(bot_data=True, chat_data=True, user_data=True, callback_data=False),
+        update_interval=30,
+    )
+
 
 def main():
     """
@@ -7669,6 +7428,9 @@ def main():
         .post_init(
             post_init
         )
+        .persistence(
+            build_persistence()
+        )
         .build()
     )
 
@@ -7712,12 +7474,18 @@ def main():
     # NEW MOODBLOOM ENGINES
     # ========================================================
 
+    owner_tools.register_owner_handlers(application)
+    welcome_engine.register_welcome_handlers(application)
+    group_extras.register_group_extras(application)
+    garden.register_handlers(application)
     bloom_engine.register_bloom_handlers(application)
-    story_engine.register_story_handlers(application)
     mystery_engine.register_mystery_handlers(application)
     reward_engine.register_reward_handlers(application)
     group_engine.register_group_handlers(application)
     reminder_engine.register_handlers(application)
+
+    application.add_handler(CommandHandler("mystery", mystery_engine.mystery_command))
+    application.add_handler(CommandHandler("settings", settings_command))
 
     application.add_handler(
         CommandHandler("goals", show_v4_goals)
@@ -7847,27 +7615,6 @@ def main():
 
     application.add_handler(
         CommandHandler(
-            "quote",
-            quote
-        )
-    )
-
-    application.add_handler(
-        CommandHandler(
-            "motivate",
-            motivate
-        )
-    )
-
-    application.add_handler(
-        CommandHandler(
-            "random",
-            random_message
-        )
-    )
-
-    application.add_handler(
-        CommandHandler(
             "remind",
             remind
         )
@@ -7934,17 +7681,9 @@ def main():
     )
 
     # ========================================================
-    # STORY / MYSTERY BUTTONS
-    # These must be registered explicitly because the engine
-    # register_* helpers are intentionally non-routing wrappers.
+    # MYSTERY BUTTONS
+    # The engine's register_* helper is a non-routing wrapper, so route here.
     # ========================================================
-
-    application.add_handler(
-        CallbackQueryHandler(
-            story_engine.handle_story_callback,
-            pattern=r"^mb_story\|",
-        )
-    )
 
     application.add_handler(
         CallbackQueryHandler(
@@ -7956,7 +7695,7 @@ def main():
     application.add_handler(
         CallbackQueryHandler(
             handle_menu,
-            pattern=r"^(home|menu_(?!group$)|analytics_|help_|settings_|reset_cancel$)",
+            pattern=r"^(home|menu_(?!group$|reminder$)|analytics_|help_|settings_|reset_cancel$)",
         )
     )
 
@@ -8072,13 +7811,6 @@ def main():
 
     application.add_handler(
         CallbackQueryHandler(
-            group_welcome_callback,
-            pattern=r"^(welcome_enable|welcome_disable|welcome_preview)$",
-        )
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
             group_reminder_callback,
             pattern=r"^group_reminder$|^group_remind_(?:8|12|18|21|disable)$",
         )
@@ -8088,24 +7820,6 @@ def main():
         CallbackQueryHandler(
             group_help_callback,
             pattern=r"^group_help$",
-        )
-    )
-
-    # ========================================================
-    # GROUP EVENTS
-    # ========================================================
-
-    application.add_handler(
-        MessageHandler(
-            filters.StatusUpdate.NEW_CHAT_MEMBERS,
-            handle_group_welcome_event,
-        )
-    )
-
-    application.add_handler(
-        MessageHandler(
-            filters.StatusUpdate.LEFT_CHAT_MEMBER,
-            handle_group_goodbye_event,
         )
     )
 
@@ -8173,7 +7887,7 @@ def main():
             & ~filters.COMMAND,
             receive_custom_reminder_input,
         ),
-        group=5,
+        group=6,
     )
 
     # ========================================================
@@ -8193,7 +7907,9 @@ def main():
     )
 
     application.run_polling(
-        drop_pending_updates=True
+        drop_pending_updates=True,
+        # chat_member updates power the join/leave cards (bot must be admin to receive them)
+        allowed_updates=Update.ALL_TYPES,
     )
 
 
