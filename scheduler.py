@@ -20,6 +20,7 @@ import hashlib
 from telegram.ext import ContextTypes
 
 import config
+import daily_prefs
 import database
 import morning_wishes
 import notifications
@@ -323,6 +324,8 @@ async def send_morning_wishes(
             user_id = user.get("user_id")
             if not user_id:
                 continue
+            if not daily_prefs.is_enabled("morning", user_id, False):
+                continue
             try:
                 text = _natural_note(MORNING_NOTES, user_id, "morning")
             except Exception:
@@ -344,6 +347,8 @@ async def send_morning_wishes(
         try:
             chat_id = group.get("chat_id")
             if not chat_id:
+                continue
+            if not daily_prefs.is_enabled("morning", chat_id, True):
                 continue
             try:
                 text = _natural_note(MORNING_NOTES, chat_id, "morning")
@@ -403,11 +408,11 @@ async def _send_fixed_wish(context, kind):
     tasks = []
     for user in users:
         uid = user.get("user_id")
-        if uid:
+        if uid and daily_prefs.is_enabled(kind, uid, False):
             tasks.append(send_one(uid, uid, user.get("first_name") or user.get("name")))
     for group in groups:
         gid = group.get("chat_id")
-        if gid:
+        if gid and daily_prefs.is_enabled(kind, gid, True):
             tasks.append(send_one(gid, gid, is_group=True))
     if tasks:
         results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -457,7 +462,7 @@ async def send_daily_mystery(context: ContextTypes.DEFAULT_TYPE):
     for user in _get_users():
         try:
             uid = user.get("user_id")
-            if uid:
+            if uid and daily_prefs.is_enabled("mystery", uid, False):
                 await context.bot.send_message(chat_id=int(uid), text=text, reply_markup=markup)
                 sent_users += 1
         except Exception as error:
@@ -466,7 +471,7 @@ async def send_daily_mystery(context: ContextTypes.DEFAULT_TYPE):
     for group in _get_groups():
         try:
             gid = group.get("chat_id")
-            if gid:
+            if gid and daily_prefs.is_enabled("mystery", gid, True):
                 await context.bot.send_message(chat_id=int(gid), text=text, reply_markup=markup)
                 sent_groups += 1
         except Exception as error:
@@ -920,58 +925,9 @@ async def send_birthday_notifications(
                 error,
             )
 
-    # ----------------------------------------------------
-    # Group birthdays: announced ONLY inside their own group
-    # ----------------------------------------------------
-
-    group_success = 0
-
-    for group in _get_groups():
-
-        try:
-
-            group_id = group.get("chat_id")
-
-            if not group_id:
-                continue
-
-            todays = birthdays.get_group_today_birthdays(group_id)
-
-            if not todays:
-                continue
-
-            names = []
-
-            for record in todays:
-                try:
-                    names.append(birthdays.get_display_name(record))
-                except Exception:
-                    names.append("a member")
-
-            if len(names) == 1:
-                headline = f"🎂 Today is {names[0]}'s birthday! 🎉"
-            else:
-                headline = "🎂 Birthdays today: " + ", ".join(names) + " 🎉"
-
-            text = (
-                f"{headline}\n\n"
-                "🌸 Sab milke wish karte hain — Happy Birthday! "
-                "May your day be full of happiness and beautiful moments! ✨"
-            )
-
-            if await _send_message(context, group_id, text):
-                group_success += 1
-
-        except Exception as error:
-            print(
-                "🎂 Group birthday notification error "
-                f"({group.get('chat_id')}):",
-                error,
-            )
-
     print(
         "🎂 Birthday notifications completed | "
-        f"Sent: {success} | Skipped: {skipped} | Groups: {group_success}"
+        f"Sent: {success} | Skipped: {skipped}"
     )
 
 

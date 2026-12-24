@@ -3,5 +3,3 @@ python-dotenv
 tzdata
 pillow
 matplotlib
-numpy
-regex

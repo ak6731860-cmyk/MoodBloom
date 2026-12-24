@@ -66,7 +66,7 @@ def bloom_dashboard_keyboard():
         [button("🎯 Goals", "v4_goals"), button("🎁 Reward", "v4_reward")],
         [button("⭐ XP", "v4_xp"), button("🌱 Journey", "v4_journey")],
         [button("📚 Study", "v4_study"), button("🔔 Notifications", "v4_notifications")],
-        [button("🕵️ Mystery", "mb_mystery|hub"), button("🌱 Garden", "garden|home")],
+        [button("📖 Stories", "mb_story|start"), button("🕵️ Mystery", "mb_mystery|start")],
         [button("🏠 Home", "home")],
     ])
 
@@ -275,6 +275,9 @@ def notification_keyboard():
         ],
         [
             button("📊 Notification stats", "notif_stats"),
+        ],
+        [
+            button("🔔 Daily messages ON/OFF", "dp|menu"),
         ],
         [
             button("🏠 Home", "home"),
@@ -833,6 +836,9 @@ def notification_settings_keyboard(settings):
             button("📊 Stats", "notif_stats"),
         ],
         [
+            button("🔔 Daily messages ON/OFF", "dp|menu"),
+        ],
+        [
             button("🌸 Bloom", "v4_bloom"),
         ],
     ])
@@ -915,19 +921,15 @@ def group_keyboard():
             button("✨ Question", "group_question"),
         ],
         [
-            button("💬 Chat Rank", "gr|rank|week"),
-            button("🪪 Character", "menu_character"),
-        ],
-        [
-            button("🕵️ Mystery", "mb_mystery|hub"),
-            button("🌱 Garden", "garden|home"),
+            button("📖 Story", "mb_story|start"),
+            button("🕵️ Mystery", "mb_mystery|start"),
         ],
         [
             button("⏰ Reminder Studio", "rem2|menu|group"),
             button("🛡️ Admin", "group_admin"),
         ],
         [
-            button("👋 Welcome Studio", "group_welcome"),
+            button("👋 Welcome", "group_welcome"),
         ],
         [
             button("❓ Help", "group_help"),
@@ -1047,7 +1049,7 @@ def group_games_keyboard():
 def group_admin_keyboard():
     return markup([
         [
-            button("👋 Welcome Studio", "group_welcome"),
+            button("👋 Welcome", "group_welcome"),
             button("🛡️ Moderation", "group_moderation"),
         ],
         [
