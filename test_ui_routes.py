@@ -26,11 +26,38 @@ def test_reminder_studio_has_dedicated_callback_route():
     assert 'pattern=r"^rem2\\|"' in reminder_text
 
 
-def test_story_mystery_and_group_help_commands_are_registered():
+def test_mystery_group_help_and_settings_commands_are_registered():
     bot_text = (ROOT / "bot.py").read_text(encoding="utf-8")
-    assert 'CommandHandler("story", story_engine.story_command)' in bot_text
+    extras = (ROOT / "group_extras.py").read_text(encoding="utf-8")
     assert 'CommandHandler("mystery", mystery_engine.mystery_command)' in bot_text
-    assert 'CommandHandler("grouphelp", group_help_command)' in bot_text
+    assert 'CommandHandler("settings", settings_command)' in bot_text
+    assert 'CommandHandler("grouphelp", grouphelp_command)' in extras
+    assert 'CommandHandler(["chatrank", "rank"], chatrank_command)' in extras
+    assert "garden.register_handlers(application)" in bot_text
+
+
+def test_story_feature_is_fully_removed():
+    assert not (ROOT / "story_engine.py").exists()
+    for name in ("bot.py", "keyboards.py", "group_engine.py", "content_engine.py", "scheduler.py"):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        assert "story_engine" not in text, name
+        assert "mb_story" not in text, name
+        assert "groupstory" not in text, name
+        assert "Story Ticket" not in text, name
+
+
+def test_no_literal_backslash_n_in_user_visible_text():
+    for name in ("bot.py", "garden.py", "owner_tools.py", "welcome_engine.py", "reminder_engine.py", "mystery_engine.py"):
+        assert "\\\\n" not in (ROOT / name).read_text(encoding="utf-8"), name
+
+
+def test_text_handlers_do_not_share_a_handler_group():
+    """PTB runs only the first matching handler per group, so message handlers need unique groups."""
+    bot_text = (ROOT / "bot.py").read_text(encoding="utf-8")
+    groups = re.findall(r"MessageHandler\((?:(?!MessageHandler\().)*?group=(-?\d+)", bot_text, re.S)
+    assert len(groups) == len(set(groups)), f"Shared handler groups: {groups}"
+    reminder_text = (ROOT / "reminder_engine.py").read_text(encoding="utf-8")
+    assert "group=-3" in reminder_text
 
 
 def test_personal_and_group_charts_are_separate():
@@ -44,12 +71,17 @@ def test_personal_and_group_charts_are_separate():
 
 def test_owner_only_broadcast_and_id_commands_are_registered():
     bot_text = (ROOT / "bot.py").read_text(encoding="utf-8")
+    owner_text = (ROOT / "owner_tools.py").read_text(encoding="utf-8")
     config_text = (ROOT / "config.py").read_text(encoding="utf-8")
-    assert 'CommandHandler("cast", cast_command)' in bot_text
-    assert 'CommandHandler("owner", owner_command)' in bot_text
-    assert 'CommandHandler("myid", myid_command)' in bot_text
-    assert "OWNER_ID" in config_text
-    assert 'pattern=r"^owner_(?:stats|cast_confirm|cast_cancel)$"' in bot_text
+    assert "owner_tools.register_owner_handlers(application)" in bot_text
+    assert 'CommandHandler("cast", cast_command)' in owner_text
+    assert 'CommandHandler(["owner", "panel"], owner_command)' in owner_text
+    assert 'CommandHandler("ownerstats", ownerstats_command)' in owner_text
+    assert 'CommandHandler(["myid", "id"], myid_command)' in owner_text
+    assert "OWNER_ID" in config_text and "def is_owner" in config_text
+    assert 'pattern=r"^owner_"' in owner_text
+    # every owner handler must be gated
+    assert owner_text.count("if not is_owner_update(update):") >= 10
 
 
 def test_personal_birthday_menu_does_not_use_global_upcoming_lists():

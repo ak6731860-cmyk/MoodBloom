@@ -97,216 +97,527 @@ def get_profile(user_id: int, name="Member"):
         return json.loads(json.dumps(p, ensure_ascii=False))
 
 
+# ============================================================
+# PREMIUM CARD RENDERER
+# ============================================================
+# Colour management: every colour on the card comes from ONE theme
+# (picked by the member's rank tier), so the card always looks
+# harmonious instead of mixing random colours.
+
+import math
+
+try:  # numpy ships with matplotlib (already in requirements); fall back gracefully anyway
+    import numpy as _np
+except Exception:  # pragma: no cover
+    _np = None
+
+ASSET_FONTS = ROOT / "assets" / "fonts"
+
+THEMES = {
+    # tier: (accent, accent2, accent3, bg_top, bg_bottom, glow_a, glow_b)
+    "rose":    dict(accent=(255, 143, 190), accent2=(214, 160, 255), accent3=(255, 214, 170),
+                    bg_top=(26, 10, 34), bg_bottom=(10, 8, 24), glow_a=(255, 80, 150), glow_b=(150, 90, 255)),
+    "aqua":    dict(accent=(110, 226, 220), accent2=(120, 180, 255), accent3=(190, 255, 226),
+                    bg_top=(8, 26, 36), bg_bottom=(6, 10, 26), glow_a=(40, 200, 210), glow_b=(70, 120, 255)),
+    "gold":    dict(accent=(255, 205, 112), accent2=(255, 150, 110), accent3=(255, 238, 190),
+                    bg_top=(34, 22, 8), bg_bottom=(14, 9, 20), glow_a=(255, 170, 40), glow_b=(255, 100, 90)),
+    "violet":  dict(accent=(196, 150, 255), accent2=(255, 140, 220), accent3=(150, 190, 255),
+                    bg_top=(26, 12, 48), bg_bottom=(9, 8, 26), glow_a=(150, 80, 255), glow_b=(255, 70, 190)),
+    "indigo":  dict(accent=(150, 178, 255), accent2=(210, 222, 255), accent3=(120, 230, 240),
+                    bg_top=(10, 16, 46), bg_bottom=(6, 8, 24), glow_a=(70, 110, 255), glow_b=(140, 90, 255)),
+    "legend":  dict(accent=(255, 214, 140), accent2=(255, 140, 200), accent3=(120, 230, 235),
+                    bg_top=(22, 12, 36), bg_bottom=(8, 8, 22), glow_a=(255, 160, 70), glow_b=(120, 90, 255)),
+}
+_TIER_BY_LEVEL = [(18, "legend"), (12, "indigo"), (8, "violet"), (5, "gold"), (3, "aqua"), (1, "rose")]
+TEXT = (247, 242, 252)
+MUTED = (178, 172, 204)
+
+
+def theme_for_level(level: int) -> dict:
+    for minimum, key in _TIER_BY_LEVEL:
+        if level >= minimum:
+            return THEMES[key]
+    return THEMES["rose"]
+
+
 _FONT_CACHE = {}
-def _font(size, bold=False):
-    candidates = ([
-        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "C:/Windows/Fonts/arialbd.ttf"] if bold else [
-        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "C:/Windows/Fonts/arial.ttf"])
-    for path in candidates:
+
+
+def _font_paths(kind: str) -> list:
+    """Candidate font files for sans / sansbold / serifbold / symbols on Windows, Linux and macOS."""
+    assets = [str(p) for p in sorted(ASSET_FONTS.glob("*.[to]tf"))] if ASSET_FONTS.exists() else []
+    table = {
+        "sans": ["C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf",
+                 "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                 "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+                 "/System/Library/Fonts/Supplemental/Arial.ttf", "/Library/Fonts/Arial.ttf"],
+        "sansbold": ["C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arialbd.ttf",
+                     "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                     "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+                     "/System/Library/Fonts/Supplemental/Arial Bold.ttf"],
+        "serifbold": ["C:/Windows/Fonts/georgiab.ttf", "C:/Windows/Fonts/timesbd.ttf",
+                      "/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+                      "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
+                      "/System/Library/Fonts/Supplemental/Georgia Bold.ttf"],
+        "symbols": ["C:/Windows/Fonts/seguisym.ttf", "C:/Windows/Fonts/segoeui.ttf",
+                    "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+                    "/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf",
+                    "/usr/share/fonts/truetype/noto/NotoSansMath-Regular.ttf",
+                    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"],
+    }
+    return assets + table[kind] if kind in ("sans", "sansbold") and assets else table[kind]
+
+
+def _load_font(kind: str, size: int):
+    for path in _font_paths(kind):
+        key = (path, size)
         try:
-            key=(path,size)
-            if key not in _FONT_CACHE: _FONT_CACHE[key]=ImageFont.truetype(path,size)
+            if key not in _FONT_CACHE:
+                _FONT_CACHE[key] = ImageFont.truetype(path, size)
             return _FONT_CACHE[key]
-        except Exception: pass
+        except Exception:
+            continue
     return ImageFont.load_default()
 
 
-def _fit_font(draw, text, max_width, start=48, minimum=16, bold=True):
-    for size in range(start, minimum-1, -1):
-        f=_font(size,bold)
-        if draw.textbbox((0,0), text, font=f)[2] <= max_width: return f
-    return _font(minimum,bold)
+def _font(size, bold=False):
+    return _load_font("sansbold" if bold else "sans", size)
 
 
-def _glass_panel(im, rect, radius=28, tint=(105,75,145,52), border=(225,194,255,105), blur=14):
-    x1,y1,x2,y2=rect
-    # Subtle shadow + translucent glass surface with a blurred highlight.
-    shadow=Image.new("RGBA",im.size,(0,0,0,0)); sd=ImageDraw.Draw(shadow)
-    sd.rounded_rectangle((x1,y1+8,x2,y2+8),radius=radius,fill=(0,0,0,85))
-    im.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(blur)))
-    layer=Image.new("RGBA",im.size,(0,0,0,0)); ld=ImageDraw.Draw(layer)
-    ld.rounded_rectangle(rect,radius=radius,fill=tint,outline=border,width=2)
-    ld.line((x1+radius,y1+2,x2-radius,y1+2),fill=(255,255,255,85),width=2)
-    im.alpha_composite(layer)
+def _serif(size, bold=True):
+    return _load_font("serifbold", size)
 
 
-def _draw_gradient_border(im, rect, radius=42, width=5):
-    x1,y1,x2,y2=rect; w,h=im.size
-    grad=Image.new("RGBA",(w,h),(0,0,0,0)); gp=grad.load()
-    stops=[(0,(255,194,238)),(.34,(169,133,255)),(.68,(110,225,239)),(1,(255,211,159))]
-    for y in range(y1,y2+1):
-        t=(y-y1)/max(1,y2-y1); i=min(2,int(t*3)); f=t*3-i
-        c=tuple(int(stops[i][1][k]*(1-f)+stops[i+1][1][k]*f) for k in range(3))
-        for x in range(x1,x2+1): gp[x,y]=(*c,245)
-    mask=Image.new("L",(w,h),0); md=ImageDraw.Draw(mask)
-    md.rounded_rectangle(rect,radius=radius,outline=255,width=width)
-    glow=Image.new("RGBA",(w,h),(210,145,255,0)); glow.putalpha(mask.filter(ImageFilter.GaussianBlur(12)))
-    im.alpha_composite(glow)
-    grad.putalpha(mask); im.alpha_composite(grad)
+_NOTDEF_CACHE = {}
+
+
+def _has_glyph(font, char) -> bool:
+    """True when the font really draws this character (not the 'tofu' box)."""
+    try:
+        key = id(font)
+        if key not in _NOTDEF_CACHE:
+            _NOTDEF_CACHE[key] = bytes(font.getmask("\U0010FFFF"))
+        mask = font.getmask(char)
+        return bool(mask.getbbox()) and bytes(mask) != _NOTDEF_CACHE[key]
+    except Exception:
+        return False
 
 
 def _name_font_for_char(char, size):
-    # Telegram display names often use Mathematical Alphanumeric, symbol and dingbat blocks.
-    cp=ord(char)
-    if 0x1D400 <= cp <= 0x1D7FF:
-        paths=["/usr/share/fonts/truetype/noto/NotoSansMath-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"]
-    elif (0x2000 <= cp <= 0x2BFF) or (0x2600 <= cp <= 0x27FF) or (0x1F000 <= cp <= 0x1FAFF):
-        paths=["/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
-    else:
-        paths=["/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
-    for path in paths:
-        try:
-            key=(path,size)
-            if key not in _FONT_CACHE: _FONT_CACHE[key]=ImageFont.truetype(path,size)
-            return _FONT_CACHE[key]
-        except Exception: pass
-    return _font(size,True)
+    """Telegram names often use math-alphanumerics / dingbats; pick a font that really has them."""
+    cp = ord(char)
+    if cp > 0x2000:
+        for path in _font_paths("symbols"):
+            key = (path, size)
+            try:
+                if key not in _FONT_CACHE:
+                    _FONT_CACHE[key] = ImageFont.truetype(path, size)
+                if _has_glyph(_FONT_CACHE[key], char):
+                    return _FONT_CACHE[key]
+            except Exception:
+                continue
+    return _font(size, True)
 
 
-def _draw_unicode_name(draw, value, x, y, size):
-    # Draw grapheme clusters with fallback fonts; never transliterate or strip user decorations.
+def _displayable(cluster: str, size: int) -> str:
+    """Keep the user's decorative letters when some font can draw them; otherwise fall back to NFKC letters."""
+    visible = [c for c in cluster if c not in ("\u200d", "\ufe0f")]
+    if not visible:
+        return cluster
+    if _has_glyph(_name_font_for_char(visible[0], size), visible[0]):
+        return cluster
+    plain = unicodedata.normalize("NFKC", cluster)
+    return plain if plain != cluster and plain.strip() else cluster
+
+
+def _clusters(value: str) -> list:
     try:
         import regex as _regex
-        clusters=_regex.findall(r"\X", value)
+        return _regex.findall(r"\X", value)
     except Exception:
-        clusters=list(value)
-    cursor=x
-    palette=[(255,218,143,255),(255,151,198,255),(190,160,255,255),(126,226,238,255),(187,244,205,255)]
+        return list(value)
+
+
+def _cluster_width(draw, cluster, size) -> float:
+    char = next((c for c in cluster if c not in ("\u200d", "\ufe0f")), " ")
+    font = _name_font_for_char(char, size)
+    try:
+        return draw.textlength(cluster, font=font)
+    except Exception:
+        return draw.textbbox((0, 0), cluster, font=font)[2]
+
+
+def _draw_name(draw, name, x, y, max_width, palette, start=56):
+    """Draw the exact Telegram name (decorations kept) in the theme palette; returns the clean name."""
+    value = " ".join(str(name or "Member").replace("\r", " ").replace("\n", " ").split()) or "Member"
+    clusters = [_displayable(c, 40) for c in _clusters(value)]
+    size = start
+    while size > 18 and sum(_cluster_width(draw, c, size) for c in clusters) > max_width:
+        size -= 2
+    cursor = x
     for idx, cluster in enumerate(clusters):
-        visible=[c for c in cluster if c not in ("\u200d", "\ufe0f")]
+        visible = [c for c in cluster if c not in ("\u200d", "\ufe0f")]
         if not visible:
             continue
-        char=visible[0]
-        font=_name_font_for_char(char,size)
-        draw.text((cursor,y),cluster,font=font,fill=palette[idx % len(palette)],stroke_width=1,stroke_fill=(25,18,48,230))
-        try: cursor += max(2,draw.textlength(cluster,font=font))
-        except Exception: cursor += max(2,draw.textbbox((0,0),cluster,font=font)[2])
-    return cursor-x
-
-
-def _draw_name(draw, name, x, y, max_width):
-    # Keep the exact Telegram name, including decorative alphabets and mixed symbols.
-    value=str(name or "Member").replace("\r"," ").replace("\n"," ")
-    value=" ".join(value.split()) or "Member"
-    for size in range(48,16,-1):
-        try:
-            import regex as _regex
-            clusters=_regex.findall(r"\X", value)
-        except Exception:
-            clusters=list(value)
-        width=0
-        for cluster in clusters:
-            c=next((z for z in cluster if z not in ("\u200d","\ufe0f")), " ")
-            f=_name_font_for_char(c,size)
-            try: width += draw.textlength(cluster,font=f)
-            except Exception: width += draw.textbbox((0,0),cluster,font=f)[2]
-        if width <= max_width:
-            _draw_unicode_name(draw,value,x,y,size)
-            return value
-    _draw_unicode_name(draw,value,x,y,17)
+        font = _name_font_for_char(visible[0], size)
+        color = palette[(idx * len(palette)) // max(1, len(clusters))]
+        draw.text((cursor + 2, y + 3), cluster, font=font, fill=(0, 0, 0, 120))
+        draw.text((cursor, y), cluster, font=font, fill=(*color, 255))
+        cursor += max(2, _cluster_width(draw, cluster, size))
     return value
 
 
-def _serif(size, bold=False):
-    paths = (["/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"] if bold else
-             ["/usr/share/fonts/truetype/noto/NotoSerif-Regular.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"])
-    for path in paths:
-        try:
-            key=(path,size)
-            if key not in _FONT_CACHE: _FONT_CACHE[key]=ImageFont.truetype(path,size)
-            return _FONT_CACHE[key]
-        except Exception: pass
-    return _font(size,bold)
+def _lerp(c1, c2, t):
+    return tuple(int(c1[i] + (c2[i] - c1[i]) * t) for i in range(3))
 
 
-def _accent_bar(draw, x, y, width, height, amount, colors):
-    draw.rounded_rectangle((x,y,x+width,y+height),radius=height//2,fill=(40,38,68,235))
-    fill_w=int(width*max(0,min(1,amount)))
-    if fill_w <= 0: return
-    for xx in range(fill_w):
-        t=xx/max(1,fill_w-1); seg=min(len(colors)-2,int(t*(len(colors)-1))); f=t*(len(colors)-1)-seg
-        c=tuple(int(colors[seg][i]*(1-f)+colors[seg+1][i]*f) for i in range(3))
-        draw.line((x+xx,y+2,x+xx,y+height-2),fill=(*c,255),width=1)
-    # glossy top reflection
-    draw.line((x+height//2,y+3,x+fill_w-height//2,y+3),fill=(255,255,255,95),width=2)
+def _multi(colors, t):
+    t = max(0.0, min(1.0, t))
+    if len(colors) == 1:
+        return colors[0]
+    pos = t * (len(colors) - 1)
+    i = min(len(colors) - 2, int(pos))
+    return _lerp(colors[i], colors[i + 1], pos - i)
 
 
-def render_card(user_id: int, name="Member", avatar_bytes=None) -> BytesIO:
-    p=get_profile(user_id,name); W,H=1400,940
-    im=Image.new("RGBA",(W,H),(8,8,22,255)); px=im.load()
-    # Aurora spectrum base: midnight blue, violet, teal and rose.
-    for y in range(H):
-        for x in range(W):
-            a=max(0,1-(((x-1160)/760)**2+((y-100)/620)**2)**.5)
-            b=max(0,1-(((x-120)/700)**2+((y-820)/560)**2)**.5)
-            c=max(0,1-(((x-720)/900)**2+((y-500)/700)**2)**.5)
-            px[x,y]=(int(7+27*a+25*b+7*c),int(9+17*a+8*b+15*c),int(25+58*a+42*b+37*c),255)
-    glow=Image.new("RGBA",(W,H),(0,0,0,0)); gd=ImageDraw.Draw(glow)
-    gd.ellipse((780,-210,1510,510),fill=(155,94,255,76)); gd.ellipse((-250,490,530,1250),fill=(255,72,169,62))
-    gd.ellipse((470,250,1120,880),fill=(55,218,218,32)); gd.ellipse((950,520,1540,1080),fill=(255,177,94,35))
-    im.alpha_composite(glow.filter(ImageFilter.GaussianBlur(100)))
-    _glass_panel(im,(28,28,W-28,H-28),radius=48,tint=(17,18,46,76),border=(235,215,255,125),blur=20)
-    _draw_gradient_border(im,(20,20,W-20,H-20),radius=52,width=6)
-    d=ImageDraw.Draw(im)
-    # Multi-tone header with refined serif wordmark.
-    _glass_panel(im,(58,58,W-58,174),radius=30,tint=(83,68,139,92),border=(255,220,246,145),blur=12)
-    d=ImageDraw.Draw(im)
-    d.text((98,76),"MOODBLOOM",font=_serif(35,True),fill=(255,225,244),stroke_width=1,stroke_fill=(86,50,122))
-    d.text((100,124),"✦  THE CHARACTER ATELIER   /   DIGITAL IDENTITY",font=_font(17,True),fill=(196,225,241))
-    d.text((1110,99),"MB  ✧  ID",font=_serif(25,True),fill=(255,211,167))
-    # Avatar with layered spectrum rings and a soft halo.
-    halo=Image.new("RGBA",im.size,(0,0,0,0)); hd=ImageDraw.Draw(halo)
-    hd.ellipse((72,202,408,538),outline=(255,117,205,110),width=22)
-    im.alpha_composite(halo.filter(ImageFilter.GaussianBlur(18)))
-    d=ImageDraw.Draw(im)
-    d.ellipse((88,218,392,522),fill=(38,31,73,245),outline=(255,220,246,245),width=5)
-    d.ellipse((101,231,379,509),outline=(111,229,235,235),width=4)
-    d.arc((77,207,403,533),start=205,end=330,fill=(255,188,119,255),width=8)
-    d.arc((77,207,403,533),start=25,end=145,fill=(177,145,255,255),width=7)
-    initials="".join(next((ch for ch in part if ch.isalnum()), "") for part in str(name or "M").split()[:2]).upper() or "M"
+def _background(W, H, th):
+    """Fast aurora background: vertical gradient + soft theme-coloured glows + faint grain."""
+    if _np is not None:
+        ys = _np.linspace(0, 1, H, dtype="float32")[:, None]
+        xs = _np.linspace(0, 1, W, dtype="float32")[None, :]
+        top = _np.array(th["bg_top"], dtype="float32")
+        bottom = _np.array(th["bg_bottom"], dtype="float32")
+        base = top[None, None, :] * (1 - ys[..., None]) + bottom[None, None, :] * ys[..., None]
+        base = _np.broadcast_to(base, (H, W, 3)).copy()
+        aspect = W / H
+
+        def blob(cx, cy, r, color, strength):
+            d = _np.sqrt(((xs - cx) * aspect) ** 2 + (ys - cy) ** 2) / r
+            a = _np.clip(1 - d, 0, 1) ** 2 * strength
+            base[:] += a[..., None] * _np.array(color, dtype="float32")[None, None, :]
+
+        blob(0.88, 0.05, 0.62, th["glow_b"], 0.34)
+        blob(0.06, 0.95, 0.60, th["glow_a"], 0.30)
+        blob(0.52, 0.48, 0.55, th["accent3"], 0.06)
+        rng = _np.random.default_rng(7)
+        base += rng.normal(0, 1.6, size=(H, W, 1)).astype("float32")
+        return Image.fromarray(_np.clip(base, 0, 255).astype("uint8"), "RGB").convert("RGBA")
+    im = Image.linear_gradient("L").resize((W, H))
+    base = Image.composite(Image.new("RGB", (W, H), th["bg_bottom"]), Image.new("RGB", (W, H), th["bg_top"]), im).convert("RGBA")
+    glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+    gd.ellipse((780, -210, 1510, 510), fill=(*th["glow_b"], 80))
+    gd.ellipse((-250, 490, 530, 1250), fill=(*th["glow_a"], 70))
+    base.alpha_composite(glow.filter(ImageFilter.GaussianBlur(100)))
+    return base
+
+
+def _glass(im, rect, radius=26, tint=(255, 255, 255, 22), border=(255, 255, 255, 60), shadow=True):
+    """Frosted panel. Works on a local crop so it stays fast."""
+    x1, y1, x2, y2 = rect
+    pad = 26
+    ox, oy = max(0, x1 - pad), max(0, y1 - pad)
+    ex, ey = min(im.width, x2 + pad), min(im.height, y2 + pad)
+    layer = Image.new("RGBA", (ex - ox, ey - oy), (0, 0, 0, 0))
+    ld = ImageDraw.Draw(layer)
+    lx1, ly1, lx2, ly2 = x1 - ox, y1 - oy, x2 - ox, y2 - oy
+    if shadow:
+        sh = Image.new("RGBA", layer.size, (0, 0, 0, 0))
+        ImageDraw.Draw(sh).rounded_rectangle((lx1, ly1 + 7, lx2, ly2 + 7), radius=radius, fill=(0, 0, 0, 95))
+        layer.alpha_composite(sh.filter(ImageFilter.GaussianBlur(11)))
+        ld = ImageDraw.Draw(layer)
+    ld.rounded_rectangle((lx1, ly1, lx2, ly2), radius=radius, fill=tint, outline=border, width=2)
+    ld.line((lx1 + radius, ly1 + 2, lx2 - radius, ly1 + 2), fill=(255, 255, 255, 70), width=1)
+    im.alpha_composite(layer, (ox, oy))
+
+
+def _gradient_image(size, colors, vertical=False):
+    w, h = size
+    if _np is not None:
+        n = h if vertical else w
+        strip = _np.array([_multi(colors, i / max(1, n - 1)) for i in range(n)], dtype="uint8")
+        arr = _np.repeat(strip[:, None, :], w, axis=1) if vertical else _np.repeat(strip[None, :, :], h, axis=0)
+        return Image.fromarray(arr, "RGB").convert("RGBA")
+    img = Image.new("RGBA", size)
+    d = ImageDraw.Draw(img)
+    n = h if vertical else w
+    for i in range(n):
+        c = _multi(colors, i / max(1, n - 1))
+        d.line(((0, i, w, i) if vertical else (i, 0, i, h)), fill=(*c, 255))
+    return img
+
+
+def _gradient_text(im, xy, text, font, colors):
+    d = ImageDraw.Draw(im)
+    bbox = d.textbbox((0, 0), text, font=font)
+    w, h = bbox[2] + 6, bbox[3] + 6
+    mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mask).text((0, 0), text, font=font, fill=255)
+    im.paste(_gradient_image((w, h), colors), xy, mask)
+
+
+def _bar(im, x, y, width, height, amount, colors):
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((x, y, x + width, y + height), radius=height // 2, fill=(62, 54, 90, 255))
+    fill_w = int(width * max(0.0, min(1.0, amount)))
+    if fill_w < height:
+        fill_w = height if amount > 0 else 0
+    if fill_w <= 0:
+        return
+    grad = _gradient_image((fill_w, height), colors)
+    mask = Image.new("L", (fill_w, height), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, fill_w - 1, height - 1), radius=height // 2, fill=255)
+    im.paste(grad, (x, y), mask)
+
+
+def _line(im, xy, color, alpha=70, width=1):
+    """Translucent line (ImageDraw on RGBA would ignore alpha)."""
+    layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    ImageDraw.Draw(layer).line(xy, fill=(*color[:3], alpha), width=width)
+    im.alpha_composite(layer)
+
+
+def _aa_circle_mask(size, scale=4):
+    big = Image.new("L", (size * scale, size * scale), 0)
+    ImageDraw.Draw(big).ellipse((0, 0, size * scale - 1, size * scale - 1), fill=255)
+    return big.resize((size, size), Image.Resampling.LANCZOS)
+
+
+def _ring(im, center, radius, width, colors):
+    """Anti-aliased gradient ring."""
+    size = (radius + width) * 2 + 4
+    scale = 3
+    big = Image.new("L", (size * scale, size * scale), 0)
+    bd = ImageDraw.Draw(big)
+    c = size * scale // 2
+    bd.ellipse((c - radius * scale, c - radius * scale, c + radius * scale, c + radius * scale),
+               outline=255, width=width * scale)
+    mask = big.resize((size, size), Image.Resampling.LANCZOS)
+    im.paste(_gradient_image((size, size), colors, vertical=True), (center[0] - size // 2, center[1] - size // 2), mask)
+
+
+def _glow_circle(im, center, radius, color, alpha=110, blur=26):
+    layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    ImageDraw.Draw(layer).ellipse((center[0] - radius, center[1] - radius, center[0] + radius, center[1] + radius), fill=(*color, alpha))
+    im.alpha_composite(layer.filter(ImageFilter.GaussianBlur(blur)))
+
+
+def _icon(draw, kind, cx, cy, color):
+    """Tiny vector icons (no font dependency)."""
+    fill = (*color, 255)
+    if kind == "heart":
+        draw.ellipse((cx - 14, cy - 12, cx, cy + 2), fill=fill)
+        draw.ellipse((cx, cy - 12, cx + 14, cy + 2), fill=fill)
+        draw.polygon([(cx - 14, cy - 3), (cx + 14, cy - 3), (cx, cy + 15)], fill=fill)
+    elif kind == "star":
+        pts = []
+        for i in range(10):
+            ang = -math.pi / 2 + i * math.pi / 5
+            r = 16 if i % 2 == 0 else 7
+            pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
+        draw.polygon(pts, fill=fill)
+    else:  # chat bubble
+        draw.rounded_rectangle((cx - 16, cy - 12, cx + 16, cy + 8), radius=8, fill=fill)
+        draw.polygon([(cx - 6, cy + 7), (cx - 12, cy + 16), (cx + 2, cy + 7)], fill=fill)
+
+
+def _diamond(draw, cx, cy, r, color):
+    draw.polygon([(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)], fill=(*color, 255))
+
+
+def _text_center(draw, cx, y, text, font, fill):
+    w = draw.textlength(text, font=font) if hasattr(draw, "textlength") else draw.textbbox((0, 0), text, font=font)[2]
+    draw.text((cx - w / 2, y), text, font=font, fill=fill)
+    return w
+
+
+def _ellipsize(draw, text, font, max_width):
+    text = str(text)
+    if draw.textlength(text, font=font) <= max_width:
+        return text
+    while len(text) > 1 and draw.textlength(text + "…", font=font) > max_width:
+        text = text[:-1]
+    return text.rstrip() + "…"
+
+
+def render_card(user_id: int, name="Member", avatar_bytes=None, mode: str = "id",
+                group_name: str | None = None, member_no: int | None = None) -> BytesIO:
+    """Render the premium Character ID card.
+
+    mode: "id" (default), "welcome" or "goodbye" — the last two add a banner with the group name.
+    """
+    p = get_profile(user_id, name)
+    W, H = 1400, 940
+    xp = int(p.get("xp", 0))
+    level = _level(xp)
+    title = _rank(level)
+    th = theme_for_level(level)
+    A, A2, A3 = th["accent"], th["accent2"], th["accent3"]
+
+    im = _background(W, H, th)
+
+    # Outer frame: gradient border + inner glass sheet.
+    frame_mask = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(frame_mask).rounded_rectangle((14, 14, W - 15, H - 15), radius=50, outline=255, width=5)
+    glow = Image.new("RGBA", (W, H), (*A, 0))
+    glow.putalpha(frame_mask.filter(ImageFilter.GaussianBlur(10)))
+    im.alpha_composite(glow)
+    im.paste(_gradient_image((W, H), [A, A2, A3, A], vertical=True), (0, 0), frame_mask)
+    _glass(im, (30, 30, W - 30, H - 30), radius=42, tint=(255, 255, 255, 10), border=(255, 255, 255, 38), shadow=False)
+
+    # ---- header ----
+    _glass(im, (58, 56, W - 58, 160), radius=28, tint=(255, 255, 255, 20), border=(*A, 90))
+    _gradient_text(im, (94, 68), "MOODBLOOM", _serif(42), [A3, A, A2])
+    d = ImageDraw.Draw(im)
+    d.text((97, 124), "THE CHARACTER ATELIER   ·   DIGITAL IDENTITY", font=_font(15, True), fill=MUTED)
+
+    banner = {"welcome": "WELCOME", "goodbye": "FAREWELL"}.get(mode, "CHARACTER ID")
+    chip_font = _serif(26)
+    cw = int(d.textlength(banner, font=chip_font)) + 64
+    cx2 = W - 94
+    chip = (cx2 - cw, 76, cx2, 128)
+    chip_layer = Image.new("RGBA", (cw, 52), (0, 0, 0, 0))
+    cm = Image.new("L", (cw, 52), 0)
+    ImageDraw.Draw(cm).rounded_rectangle((0, 0, cw - 1, 51), radius=26, fill=255)
+    chip_layer.paste(_gradient_image((cw, 52), [A, A2]), (0, 0), cm)
+    im.alpha_composite(chip_layer, (chip[0], chip[1]))
+    d = ImageDraw.Draw(im)
+    _text_center(d, chip[0] + cw / 2, 88, banner, chip_font, (24, 14, 40))
+    if group_name and mode in ("welcome", "goodbye"):
+        label = _ellipsize(d, str(group_name).upper(), _font(14, True), 360)
+        w = d.textlength(label, font=_font(14, True))
+        d.text((cx2 - w, 134), label, font=_font(14, True), fill=A3)
+
+    # ---- avatar ----
+    center = (240, 350)
+    _glow_circle(im, center, 150, A, alpha=120, blur=34)
+    d = ImageDraw.Draw(im)
+    d.ellipse((center[0] - 134, center[1] - 134, center[0] + 134, center[1] + 134), fill=(20, 14, 40, 255))
+    _ring(im, center, 132, 7, [A3, A, A2, A])
+    _ring(im, center, 118, 2, [A2, A3])
+    avatar_size = 232
+    ax, ay = center[0] - avatar_size // 2, center[1] - avatar_size // 2
+    plain_name = unicodedata.normalize("NFKC", str(name or "M"))
+    initials = "".join(next((ch for ch in part if ch.isalnum() and ord(ch) < 0x2000), "") for part in plain_name.split()[:2]).upper() or "M"
+    drawn = False
     if avatar_bytes:
         try:
-            avatar=Image.open(BytesIO(avatar_bytes)).convert("RGB").resize((246,246),Image.Resampling.LANCZOS)
-            mask=Image.new("L",(246,246),0); ImageDraw.Draw(mask).ellipse((0,0,245,245),fill=255)
-            im.paste(avatar,(117,247),mask); d=ImageDraw.Draw(im)
-            d.ellipse((117,247,363,493),outline=(255,255,255,220),width=4)
-        except Exception: avatar_bytes=None
-    if not avatar_bytes:
-        f=_serif(94,True); bb=d.textbbox((0,0),initials,font=f)
-        d.text((240-(bb[2]-bb[0])/2,370-(bb[3]-bb[1])/2),initials,font=f,fill=(255,231,247),stroke_width=2,stroke_fill=(126,85,190))
-    # Name: preserve exact Unicode while using a jewel-tone letter treatment.
-    _draw_name(d,name,450,220,850)
-    level=_level(int(p.get("xp",0))); xp=int(p.get("xp",0)); title=_rank(level)
-    d.text((454,292),title.upper(),font=_serif(27,True),fill=(255,190,221))
-    d.text((454,341),f"CHARACTER NO.  MB-{hashlib.sha1(str(user_id).encode()).hexdigest()[:8].upper()}",font=_font(18,True),fill=(179,218,232))
-    d.text((454,394),f"LEVEL  {level}     •     {xp} BLOOM XP",font=_serif(28,True),fill=(255,218,153))
-    _glass_panel(im,(445,450,1285,526),radius=22,tint=(255,255,255,25),border=(210,199,255,100),blur=10); d=ImageDraw.Draw(im)
-    progress=xp%100
-    _accent_bar(d,475,480,780,18,progress/100,[(255,190,120),(255,120,190),(177,139,255),(91,222,224)])
-    d.text((475,504),f"NEXT LEVEL  •  {100-progress} XP TO GO",font=_font(14,True),fill=(218,220,246))
-    # Three independent glass tiles with different jewel accents.
-    tiles=[(70,565,465,755,(255,133,191)),(503,565,897,755,(118,224,230)),(935,565,1330,755,(190,157,255))]
-    counts=p.get("counts",{}); traits=[("KINDNESS",int(counts.get("kindness",0))),("ENCOURAGEMENT",int(counts.get("encouragement",0))),("FRIENDLINESS",int(counts.get("friendliness",0)))]
-    maximum=max([v for _,v in traits]+[1])
-    for idx,((x1,y1,x2,y2,accent),(label,value)) in enumerate(zip(tiles,traits)):
-        _glass_panel(im,(x1,y1,x2,y2),radius=27,tint=(65+idx*5,53,105+idx*12,92),border=(*accent,155),blur=12)
-        d=ImageDraw.Draw(im)
-        d.ellipse((x1+24,y1+24,x1+42,y1+42),fill=(*accent,255))
-        d.text((x1+56,y1+20),label,font=_serif(19,True),fill=(245,232,255))
-        d.text((x1+28,y1+77),str(value),font=_serif(52,True),fill=(*accent,255))
-        d.text((x1+30,y1+142),"POSITIVE SIGNALS",font=_font(13,True),fill=(199,213,236))
-        _accent_bar(d,x1+28,y1+169,x2-x1-56,10,value/maximum,[(255,190,120),accent,(120,226,230)])
-    # Footer: compact metrics in one wide glass strip.
-    _glass_panel(im,(70,780,1330,875),radius=25,tint=(43,36,82,105),border=(225,201,255,110),blur=10); d=ImageDraw.Draw(im)
-    positives=int(p.get("positive",0)); negatives=int(p.get("negative",0)); best=max(counts,key=counts.get) if counts else "kindness"
-    d.text((108,799),f"✦  POSITIVE MOMENTS  {positives}",font=_serif(18,True),fill=(151,244,202))
-    d.text((535,799),f"◈  NEGATIVE FLAGS  {negatives}",font=_serif(18,True),fill=(255,157,187))
-    d.text((108,840),f"SIGNATURE TRAIT  •  {best.replace('_',' ').upper()}",font=_font(14,True),fill=(235,215,255))
-    d.text((900,840),f"MEMBER SINCE  •  {p.get('created',date.today().isoformat())}",font=_font(14),fill=(190,218,232))
-    d.text((78,897),"A LIVING SNAPSHOT OF YOUR WORDS & ACTIONS   •   KEEP IT KIND",font=_font(14,True),fill=(191,183,222))
-    out=BytesIO(); im.convert("RGB").save(out,format="PNG",optimize=True); out.seek(0); out.name="moodbloom_character_id.png"
+            avatar = Image.open(BytesIO(avatar_bytes)).convert("RGB")
+            side = min(avatar.size)
+            avatar = avatar.crop(((avatar.width - side) // 2, (avatar.height - side) // 2,
+                                  (avatar.width + side) // 2, (avatar.height + side) // 2)).resize((avatar_size, avatar_size), Image.Resampling.LANCZOS)
+            im.paste(avatar, (ax, ay), _aa_circle_mask(avatar_size))
+            drawn = True
+        except Exception:
+            drawn = False
+    if not drawn:
+        inner = _gradient_image((avatar_size, avatar_size), [_lerp(A, (20, 14, 40), .55), _lerp(A2, (20, 14, 40), .7)], vertical=True)
+        im.paste(inner, (ax, ay), _aa_circle_mask(avatar_size))
+        d = ImageDraw.Draw(im)
+        f = _serif(96)
+        bb = d.textbbox((0, 0), initials, font=f)
+        d.text((center[0] - (bb[2] - bb[0]) / 2 - bb[0], center[1] - (bb[3] - bb[1]) / 2 - bb[1]), initials, font=f, fill=(255, 244, 250))
+
+    # Level medal on the avatar.
+    medal = (center[0] + 96, center[1] + 98)
+    d = ImageDraw.Draw(im)
+    _glow_circle(im, medal, 44, A, alpha=150, blur=12)
+    _ring(im, medal, 40, 4, [A3, A])
+    d = ImageDraw.Draw(im)
+    d.ellipse((medal[0] - 38, medal[1] - 38, medal[0] + 38, medal[1] + 38), fill=(22, 14, 42, 255))
+    _text_center(d, medal[0], medal[1] - 27, "LV", _font(13, True), A3)
+    _text_center(d, medal[0], medal[1] - 14, str(level), _serif(34), TEXT)
+
+    # Rank pill under avatar.
+    pill_font = _serif(24)
+    pw = int(d.textlength(title.upper(), font=pill_font)) + 56
+    pill = (center[0] - pw // 2, 508, center[0] + pw // 2, 556)
+    _glass(im, pill, radius=24, tint=(*A, 40), border=(*A, 170), shadow=False)
+    d = ImageDraw.Draw(im)
+    _text_center(d, center[0], 516, title.upper(), pill_font, A3)
+
+    # ---- identity block ----
+    left, right = 450, W - 70
+    d = ImageDraw.Draw(im)
+    _draw_name(d, name, left, 190, right - left, [A3, A, A2, A3])
+    code = f"MB-{hashlib.sha1(str(user_id).encode()).hexdigest()[:8].upper()}"
+    d.text((left + 2, 262), f"CHARACTER NO.   {code}", font=_font(17, True), fill=MUTED)
+    _line(im, (left + 16, 300, right, 300), A, 80)
+    d = ImageDraw.Draw(im)
+    _diamond(d, left + 6, 300, 6, A)
+
+    # XP panel
+    _glass(im, (left, 322, right, 424), radius=24, tint=(255, 255, 255, 18), border=(*A, 80))
+    d = ImageDraw.Draw(im)
+    d.text((left + 28, 338), "BLOOM XP", font=_font(15, True), fill=MUTED)
+    xp_text = f"{xp:,} XP"
+    d.text((right - 28 - d.textlength(xp_text, font=_serif(28)), 330), xp_text, font=_serif(28), fill=A3)
+    progress = xp % 100
+    _bar(im, left + 28, 372, right - left - 56, 16, progress / 100, [A3, A, A2])
+    d = ImageDraw.Draw(im)
+    d.text((left + 28, 396), f"{100 - progress} XP to level {level + 1}", font=_font(13, True), fill=MUTED)
+
+    # Trait tiles
+    counts = p.get("counts", {})
+    traits = [("KINDNESS", int(counts.get("kindness", 0)), "heart", A),
+              ("ENCOURAGEMENT", int(counts.get("encouragement", 0)), "star", A3),
+              ("FRIENDLINESS", int(counts.get("friendliness", 0)), "bubble", A2)]
+    maximum = max([v for _, v, _, _ in traits] + [1])
+    gap = 22
+    tile_w = (right - left - gap * 2) // 3
+    for i, (label, value, icon, color) in enumerate(traits):
+        x1 = left + i * (tile_w + gap)
+        x2, y1, y2 = x1 + tile_w, 448, 650
+        _glass(im, (x1, y1, x2, y2), radius=26, tint=(*color, 20), border=(*color, 120))
+        d = ImageDraw.Draw(im)
+        d.ellipse((x1 + 22, y1 + 20, x1 + 70, y1 + 68), fill=_lerp(color, (24, 16, 44), .78), outline=_lerp(color, (24, 16, 44), .3), width=2)
+        _icon(d, icon, x1 + 46, y1 + 44, color)
+        d.text((x1 + 84, y1 + 32), label, font=_font(15, True), fill=TEXT)
+        d.text((x1 + 26, y1 + 84), f"{value:,}", font=_serif(58), fill=(*color, 255))
+        d.text((x1 + 28, y1 + 152), "POSITIVE SIGNALS", font=_font(12, True), fill=MUTED)
+        _bar(im, x1 + 26, y1 + 176, tile_w - 52, 10, value / maximum, [A3, color])
+
+    # Stat strip
+    positives = int(p.get("positive", 0)); negatives = int(p.get("negative", 0))
+    total = positives + negatives
+    positivity = f"{round(100 * positives / total)}%" if total else "100%"
+    best = max(counts, key=counts.get).replace("_", " ").upper() if counts and any(counts.values()) else "KINDNESS"
+    strip = (70, 682, right, 786)
+    _glass(im, strip, radius=26, tint=(255, 255, 255, 16), border=(*A, 70))
+    d = ImageDraw.Draw(im)
+    cells = [("POSITIVE MOMENTS", f"{positives:,}"), ("POSITIVITY", positivity),
+             ("SIGNATURE TRAIT", best), ("MEMBER SINCE", str(p.get("created", date.today().isoformat())))]
+    cell_w = (strip[2] - strip[0]) // len(cells)
+    for i, (label, value) in enumerate(cells):
+        cx = strip[0] + cell_w * i + cell_w // 2
+        _text_center(d, cx, 702, label, _font(12, True), MUTED)
+        _text_center(d, cx, 728, _ellipsize(d, value, _serif(26), cell_w - 30), _serif(26), TEXT)
+        if i:
+            _line(im, (strip[0] + cell_w * i, 700, strip[0] + cell_w * i, 768), A, 70)
+            d = ImageDraw.Draw(im)
+
+    # ---- footer message ----
+    if mode == "welcome":
+        line1 = f"WELCOME TO {str(group_name or 'THE GROUP').upper()}"
+        line2 = (f"YOU ARE MEMBER #{member_no}   ·   " if member_no else "") + "SAY HI & BLOOM WITH US"
+    elif mode == "goodbye":
+        line1 = f"THANK YOU FOR BEING PART OF {str(group_name or 'THE GROUP').upper()}"
+        line2 = "THE DOOR STAYS OPEN   ·   COME BACK ANYTIME"
+    else:
+        line1 = "A LIVING SNAPSHOT OF YOUR WORDS & ACTIONS"
+        line2 = "KEEP IT KIND   ·   KEEP IT BLOOMING"
+    d = ImageDraw.Draw(im)
+    f1 = _serif(24)
+    line1 = _ellipsize(d, line1, f1, W - 240)
+    _gradient_text(im, (int(W / 2 - d.textlength(line1, font=f1) / 2), 818), line1, f1, [A3, A, A2])
+    d = ImageDraw.Draw(im)
+    _text_center(d, W / 2, 860, line2, _font(15, True), MUTED)
+    for dx in (-1, 1):
+        _diamond(d, int(W / 2 + dx * (d.textlength(line1, font=f1) / 2 + 28)), 832, 5, A)
+    _line(im, (W / 2 - 120, 896, W / 2 + 120, 896), A, 90)
+
+    out = BytesIO()
+    im.convert("RGB").save(out, format="PNG", optimize=False)
+    out.seek(0)
+    out.name = "moodbloom_character_id.png" if mode == "id" else f"moodbloom_{mode}_card.png"
     return out

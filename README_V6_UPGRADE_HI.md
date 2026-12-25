@@ -75,3 +75,23 @@ Group birthdays ab aaj ke din usi group mein announce hote hain. Personal birthd
 
 ## Dhyan do
 Is environment mein internet nahi tha, isliye bot asli Telegram se connect karke test nahi hua. Saare modules compile/import hue, `main()` stub PTB ke saath chali (71 commands registered) aur 69 tests pass hue. Pehli baar live chalane par `/myid`, `/owner`, `/cast` (🧪 Test), aur ek test group mein join/leave check kar lena.
+
+---
+# V6.1 — Daily OFF + Fun commands + Media counts
+
+## Daily messages OFF
+`/dailymsgs` (Morning / Afternoon / Night / Mystery alag ON/OFF + Sab OFF), `/dailyoff`, `/dailyon`.
+`/notifications` menu me bhi button. Group me sirf admins. Pehle ye wishes kisi setting ko check nahi karte the — ab har send se pehle check hota hai.
+
+## Fun commands (kisi ke message par reply karke)
+/hug /kiss /heart /gift /chocolate /surprise /teddy /rose /cake /coffee /pat /cuddle /highfive /tickle /slap /punch — poori list: `/fun`
+- Ye sab ab Telegram ke command menu (private + group) me dikhte hain. Menu refresh hone me thoda time lag sakta hai; Telegram app restart karo.
+- /heart: random rang ka dil + roz badalne wala 💘 Pyaar meter (same jodi ko din bhar same %).
+- Har receiver ka count: "ab tak kul N hearts mil chuke hain".
+- slap/punch sirf mazaak wale hain; khud par ya bot par karoge to pyaara reply milta hai.
+- Media order: aapka pool -> online GIF -> Telegram animated emoji sticker -> sirf text.
+  Apne cute sticker/GIF add karo (owner): sticker/GIF par reply karke `/addmedia hug` (koi bhi action), saaf: `/clearmedia hug`.
+  Online GIF band: `.env` me `SOCIAL_GIF_API=off`.
+
+## /ownerstats me media counts
+Total/Text/Photo/Video/GIF/Sticker/Voice/Audio/Files/Commands (aaj -> total) + top groups. Counting is update ke baad se shuru hoti hai.

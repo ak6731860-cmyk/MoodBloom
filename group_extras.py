@@ -27,12 +27,17 @@ GROUP_HELP = (
     "• /remindme 18:30 | text — reminder for yourself\n"
     "• /remindto 18:30 | text — reply to someone to remind them\n"
     "• /myid — show Telegram IDs\n\n"
+    "💞 FUN (kisi ke message par reply karke)\n"
+    "• /hug /kiss /heart /gift /chocolate /surprise /teddy\n"
+    "• /rose /cake /coffee /pat /cuddle /highfive /tickle\n"
+    "• /slap /punch (mazaak) • /fun — poori list\n\n"
     "🛡️ ADMINS\n"
     "• /welcome — Welcome & Goodbye Studio (card on/off, previews)\n"
     "• /setwelcome • /setgoodbye • /resetwelcome\n"
     "• /reminders — group reminders\n"
     "• /groupbirthday — group birthdays\n"
-    "• /gardenon • /gardenoff\n\n"
+    "• /gardenon • /gardenoff\n"
+    "• /dailymsgs — morning/afternoon/night messages ON/OFF\n\n"
     "💡 Tip: make MoodBloom an admin so join/leave cards always work."
 )
 

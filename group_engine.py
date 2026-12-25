@@ -5,8 +5,8 @@
 #   👋 Welcome
 #   👋 Goodbye
 #   🌸 Group Mood
-#   📖 Group Story
-#   🕵️ Group Mystery
+#   🏆 Chat Rank (group_extras)
+#   🕵️ Mystery Club (mystery_engine)
 #   🎲 Group Fun
 #   💬 Group Question
 #   👑 Admin Controls
@@ -25,6 +25,9 @@ import random
 from typing import Any, Dict, Optional
 
 from text_utils import escape_html
+
+import mystery_engine
+import welcome_engine
 
 from telegram import (
     Update,
@@ -57,36 +60,15 @@ DEFAULT_GROUP_SETTINGS = {
     "welcome": True,
     "goodbye": True,
     "group_mood": True,
-    "group_story": True,
-    "group_mystery": True,
     "group_fun": True,
     "group_question": True,
 }
 
 
-# ============================================================
-# WELCOME MESSAGES
-# ============================================================
-
-WELCOME_MESSAGES = [
-    "🌸 Welcome {name}!\n\nMoodBloom family mein aapka welcome hai. 💖",
-    "✨ Hey {name}, welcome to the group!\n\nHope aapka day beautiful ho. 🌷",
-    "🌱 Welcome {name}!\n\nLet's keep the group positive and fun. 🫶",
-    "💖 A warm welcome to {name}!\n\nMoodBloom ke saath bloom karte raho. 🌸",
-    "🌈 Hey {name}!\n\nNew bloom has joined the garden. 🌱",
-]
 
 
-# ============================================================
-# GOODBYE MESSAGES
-# ============================================================
 
-GOODBYE_MESSAGES = [
-    "🌸 {name} group se leave kar gaye. Take care! 💖",
-    "👋 Goodbye {name}!\n\nHope to see you again. 🌷",
-    "🌙 {name} has left the garden.\n\nTake care! 🫶",
-    "🌱 Bye {name}!\n\nKeep blooming wherever you go. ✨",
-]
+
 
 
 # ============================================================
@@ -131,100 +113,12 @@ GROUP_MOODS = {
 # GROUP STORIES
 # ============================================================
 
-GROUP_STORIES = [
-    {
-        "title": "🌙 The Midnight Message",
-        "text": (
-            "Raat ke 12 baje group mein ek unknown message aaya...\n\n"
-            "“Agar ye message aap sabko dikh raha hai, "
-            "to garden ka secret activate ho chuka hai.”\n\n"
-            "Message ke neeche sirf ek symbol tha: 🌸\n\n"
-            "Kisi ko nahi pata tha sender kaun tha..."
-        ),
-    },
-    {
-        "title": "🚂 The Last Train",
-        "text": (
-            "Station par ek train khadi thi.\n\n"
-            "Interesting baat ye thi ki us train ka koi number nahi tha.\n\n"
-            "Group ke members ne decide kiya ki ek clue follow kiya jaye.\n\n"
-            "Door khula...\n"
-            "Aur andar ek note tha:\n\n"
-            "“Jo pehle seat par baithega, wahi next clue dekhega.” 👀"
-        ),
-    },
-    {
-        "title": "🔐 Room 404",
-        "text": (
-            "Old building ke fourth floor par Room 404 tha.\n\n"
-            "Room officially exist hi nahi karta tha.\n\n"
-            "Lekin aaj raat door ke neeche se light aa rahi thi.\n\n"
-            "Handle slowly move hua...\n\n"
-            "Aur andar wall par likha tha:\n"
-            "“You were expected.” 🌙"
-        ),
-    },
-    {
-        "title": "🌲 The Silent Garden",
-        "text": (
-            "Forest ke beech ek garden tha jahan koi awaaz nahi thi.\n\n"
-            "Group ko wahan ek glowing flower mila. 🌸\n\n"
-            "Flower ke paas ek small card tha:\n\n"
-            "“Ek wish bolo. Lekin carefully...”\n\n"
-            "Sab ek doosre ko dekhne lage."
-        ),
-    },
-]
 
 
 # ============================================================
 # GROUP MYSTERIES
 # ============================================================
 
-GROUP_MYSTERIES = [
-    {
-        "title": "🕵️ The Missing Key",
-        "clues": [
-            "Clue 1: Key table par last time dekhi gayi thi.",
-            "Clue 2: Room locked tha, lekin window open thi.",
-            "Clue 3: Window ke paas muddy footprints mile.",
-            "Clue 4: Footprints garden ki taraf ja rahe the.",
-        ],
-        "answer": "garden",
-        "success": (
-            "🎯 Correct!\n\n"
-            "Key garden ki taraf le jaayi gayi thi. 🌿"
-        ),
-    },
-    {
-        "title": "🕰️ The Silent Clock",
-        "clues": [
-            "Clue 1: Clock exactly 10:15 par ruk gayi.",
-            "Clue 2: Room mein kisi ne entry nahi ki.",
-            "Clue 3: Window ke paas ek broken wire mila.",
-            "Clue 4: Clock battery missing thi.",
-        ],
-        "answer": "battery",
-        "success": (
-            "🎯 Correct!\n\n"
-            "Clock battery missing hone ki wajah se ruki thi. 🔋"
-        ),
-    },
-    {
-        "title": "📖 The Missing Book",
-        "clues": [
-            "Clue 1: Book library ke shelf par thi.",
-            "Clue 2: Shelf ke paas dust disturbed thi.",
-            "Clue 3: Ek bookmark floor par mila.",
-            "Clue 4: Bookmark par room number 213 likha tha.",
-        ],
-        "answer": "213",
-        "success": (
-            "🎯 Correct!\n\n"
-            "Book ka next clue Room 213 tha. 📖"
-        ),
-    },
-]
 
 
 # ============================================================
@@ -294,9 +188,6 @@ def get_group_state(chat_id: int) -> Dict[str, Any]:
     if chat_id not in GROUP_STATE:
         GROUP_STATE[chat_id] = {
             "mood": None,
-            "story": None,
-            "mystery": None,
-            "mystery_clue": 0,
             "fun": None,
             "question": None,
         }
@@ -407,40 +298,29 @@ def setting_enabled(
 # ============================================================
 
 def group_menu_keyboard() -> InlineKeyboardMarkup:
+    def btn(text: str, data: str) -> InlineKeyboardButton:
+        return InlineKeyboardButton(text, callback_data=data)
 
     return InlineKeyboardMarkup(
         [
             [
-                InlineKeyboardButton(
-                    "🌸 Group Mood",
-                    callback_data=f"{GROUP_CALLBACK_PREFIX}mood",
-                ),
+                btn("🌸 Group Mood", f"{GROUP_CALLBACK_PREFIX}mood"),
+                btn("🏆 Chat Rank", "gr|rank|week"),
             ],
             [
-                InlineKeyboardButton(
-                    "📖 Story",
-                    callback_data=f"{GROUP_CALLBACK_PREFIX}story",
-                ),
-                InlineKeyboardButton(
-                    "🕵️ Mystery",
-                    callback_data=f"{GROUP_CALLBACK_PREFIX}mystery",
-                ),
+                btn("🕵️ Mystery", "mb_mystery|hub"),
+                btn("🌱 Garden", "garden|home"),
             ],
             [
-                InlineKeyboardButton(
-                    "🎲 Fun",
-                    callback_data=f"{GROUP_CALLBACK_PREFIX}fun",
-                ),
-                InlineKeyboardButton(
-                    "💬 Question",
-                    callback_data=f"{GROUP_CALLBACK_PREFIX}question",
-                ),
+                btn("🎲 Fun", f"{GROUP_CALLBACK_PREFIX}fun"),
+                btn("💬 Question", f"{GROUP_CALLBACK_PREFIX}question"),
             ],
             [
-                InlineKeyboardButton(
-                    "👑 Admin",
-                    callback_data=f"{GROUP_CALLBACK_PREFIX}admin",
-                ),
+                btn("👋 Welcome Studio", "group_welcome"),
+                btn("👑 Admin", f"{GROUP_CALLBACK_PREFIX}admin"),
+            ],
+            [
+                btn("📖 Group Help", "gr|help"),
             ],
         ]
     )
@@ -480,22 +360,6 @@ def admin_menu_keyboard(
                     f"🌸 Group Mood: {state('group_mood')}",
                     callback_data=(
                         f"{GROUP_CALLBACK_PREFIX}toggle|group_mood"
-                    ),
-                ),
-            ],
-            [
-                InlineKeyboardButton(
-                    f"📖 Story: {state('group_story')}",
-                    callback_data=(
-                        f"{GROUP_CALLBACK_PREFIX}toggle|group_story"
-                    ),
-                ),
-            ],
-            [
-                InlineKeyboardButton(
-                    f"🕵️ Mystery: {state('group_mystery')}",
-                    callback_data=(
-                        f"{GROUP_CALLBACK_PREFIX}toggle|group_mystery"
                     ),
                 ),
             ],
@@ -597,46 +461,7 @@ async def show_group_mood(
     )
 
 
-# ============================================================
-# GROUP STORY
-# ============================================================
 
-async def show_group_story(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-) -> None:
-
-    if not is_group(update):
-        return
-
-    if not setting_enabled(
-        context,
-        "group_story",
-    ):
-        await answer_callback(
-            update,
-            "📖 Group Story disabled hai.",
-        )
-        return
-
-    story = random.choice(GROUP_STORIES)
-
-    chat_id = update.effective_chat.id
-
-    state = get_group_state(chat_id)
-    state["story"] = story["title"]
-
-    text = (
-        f"{safe(story['title'])}\n\n"
-        f"{safe(story['text'])}\n\n"
-        "🌸 To be continued..."
-    )
-
-    await edit_or_send_group(
-        update,
-        text,
-        group_menu_keyboard(),
-    )
 
 
 # ============================================================
@@ -852,394 +677,25 @@ async def show_group_question(
     )
 
 
-# ============================================================
-# GROUP MYSTERY MENU
-# ============================================================
-
-def mystery_keyboard() -> InlineKeyboardMarkup:
-
-    return InlineKeyboardMarkup(
-        [
-            [
-                InlineKeyboardButton(
-                    "🕵️ New Mystery",
-                    callback_data=(
-                        f"{GROUP_CALLBACK_PREFIX}newmystery"
-                    ),
-                ),
-            ],
-            [
-                InlineKeyboardButton(
-                    "🔎 Next Clue",
-                    callback_data=(
-                        f"{GROUP_CALLBACK_PREFIX}clue"
-                    ),
-                ),
-                InlineKeyboardButton(
-                    "💡 Hint",
-                    callback_data=(
-                        f"{GROUP_CALLBACK_PREFIX}hint"
-                    ),
-                ),
-            ],
-            [
-                InlineKeyboardButton(
-                    "🎯 Solve",
-                    callback_data=(
-                        f"{GROUP_CALLBACK_PREFIX}solve"
-                    ),
-                ),
-            ],
-            [
-                InlineKeyboardButton(
-                    "🌸 Back",
-                    callback_data=(
-                        f"{GROUP_CALLBACK_PREFIX}menu"
-                    ),
-                ),
-            ],
-        ]
-    )
-
-
-# ============================================================
-# MYSTERY ANSWER KEYBOARD
-# ============================================================
-
-def mystery_answer_keyboard(
-    mystery: Dict[str, Any],
-) -> InlineKeyboardMarkup:
-
-    correct_answer = str(
-        mystery.get("answer", "")
-    )
-
-    all_answers = [
-        str(item.get("answer", ""))
-        for item in GROUP_MYSTERIES
-    ]
-
-    options = list(
-        dict.fromkeys(all_answers)
-    )
-
-    random.shuffle(options)
-
-    if correct_answer not in options:
-        options.append(correct_answer)
-
-    options = options[:3]
-
-    if correct_answer not in options:
-        options[-1] = correct_answer
-
-    buttons = []
-
-    for answer in options:
-        buttons.append(
-            [
-                InlineKeyboardButton(
-                    f"🔎 {answer}",
-                    callback_data=(
-                        f"{GROUP_CALLBACK_PREFIX}"
-                        f"answer|{answer}"
-                    ),
-                )
-            ]
-        )
-
-    buttons.append(
-        [
-            InlineKeyboardButton(
-                "🌸 Back",
-                callback_data=(
-                    f"{GROUP_CALLBACK_PREFIX}mystery"
-                ),
-            )
-        ]
-    )
 
-    return InlineKeyboardMarkup(buttons)
 
-
-# ============================================================
-# START GROUP MYSTERY
-# ============================================================
 
-async def start_group_mystery(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-) -> None:
 
-    if not is_group(update):
-        return
 
-    if not setting_enabled(
-        context,
-        "group_mystery",
-    ):
-        await answer_callback(
-            update,
-            "🕵️ Group Mystery disabled hai.",
-        )
-        return
 
-    mystery = random.choice(
-        GROUP_MYSTERIES
-    )
 
-    chat_id = update.effective_chat.id
 
-    state = get_group_state(chat_id)
 
-    state["mystery"] = mystery
-    state["mystery_clue"] = 0
 
-    first_clue = mystery["clues"][0]
 
-    text = (
-        f"{safe(mystery['title'])}\n\n"
-        "Case open hai. 🕵️\n\n"
-        f"🔎 {safe(first_clue)}\n\n"
-        "Group milkar solve karo!"
-    )
 
-    await edit_or_send_group(
-        update,
-        text,
-        mystery_keyboard(),
-    )
 
 
-# ============================================================
-# NEXT CLUE
-# ============================================================
 
-async def next_group_clue(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-) -> None:
 
-    chat = update.effective_chat
 
-    if not chat:
-        return
 
-    state = get_group_state(chat.id)
-
-    mystery = state.get("mystery")
 
-    if not mystery:
-        await answer_callback(
-            update,
-            "🕵️ Pehle new mystery start karo.",
-        )
-        return
-
-    clue_index = int(
-        state.get(
-            "mystery_clue",
-            0,
-        )
-    )
-
-    clue_index += 1
-
-    if clue_index >= len(mystery["clues"]):
-
-        text = (
-            f"{safe(mystery['title'])}\n\n"
-            "🔎 Saare clues reveal ho chuke hain!\n\n"
-            "🎯 Ab answer guess karo."
-        )
-
-        state["mystery_clue"] = (
-            len(mystery["clues"]) - 1
-        )
-
-        await edit_or_send_group(
-            update,
-            text,
-            mystery_keyboard(),
-        )
-
-        return
-
-    state["mystery_clue"] = clue_index
-
-    clue = mystery["clues"][clue_index]
-
-    text = (
-        f"{safe(mystery['title'])}\n\n"
-        f"🔎 Clue {clue_index + 1}\n"
-        f"{safe(clue)}\n\n"
-        "🕵️ Think carefully..."
-    )
-
-    await edit_or_send_group(
-        update,
-        text,
-        mystery_keyboard(),
-    )
-
-
-# ============================================================
-# MYSTERY HINT
-# ============================================================
-
-async def group_mystery_hint(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-) -> None:
-
-    chat = update.effective_chat
-
-    if not chat:
-        return
-
-    state = get_group_state(chat.id)
-
-    mystery = state.get("mystery")
-
-    if not mystery:
-        await answer_callback(
-            update,
-            "🕵️ Pehle mystery start karo.",
-        )
-        return
-
-    answer = str(
-        mystery["answer"]
-    )
-
-    if len(answer) <= 2:
-        hint = answer[0] + "_"
-    else:
-        hint = (
-            answer[0]
-            + ("_ " * (len(answer) - 2))
-            + answer[-1]
-        )
-
-    text = (
-        f"{safe(mystery['title'])}\n\n"
-        "💡 Hint:\n"
-        f"Answer looks like: "
-        f"{safe(hint)}"
-    )
-
-    await edit_or_send_group(
-        update,
-        text,
-        mystery_keyboard(),
-    )
-
-
-# ============================================================
-# MYSTERY SOLVE MENU
-# ============================================================
-
-async def show_mystery_solve(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-) -> None:
-
-    chat = update.effective_chat
-
-    if not chat:
-        return
-
-    state = get_group_state(chat.id)
-
-    mystery = state.get("mystery")
-
-    if not mystery:
-        await answer_callback(
-            update,
-            "🕵️ Pehle new mystery start karo.",
-        )
-        return
-
-    text = (
-        f"{safe(mystery['title'])}\n\n"
-        "🎯 Final Answer\n\n"
-        "Group milkar ek option choose karo. 👇"
-    )
-
-    await edit_or_send_group(
-        update,
-        text,
-        mystery_answer_keyboard(mystery),
-    )
-
-
-# ============================================================
-# CHECK MYSTERY ANSWER
-# ============================================================
-
-async def check_mystery_answer(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-    answer: str,
-) -> None:
-
-    query = update.callback_query
-
-    if not query:
-        return
-
-    chat = update.effective_chat
-
-    if not chat:
-        return
-
-    state = get_group_state(chat.id)
-
-    mystery = state.get("mystery")
-
-    if not mystery:
-        await query.answer(
-            "🕵️ Pehle mystery start karo.",
-            show_alert=False,
-        )
-        return
-
-    correct = str(
-        mystery.get("answer", "")
-    ).strip().lower()
-
-    selected = str(
-        answer
-    ).strip().lower()
-
-    if selected == correct:
-
-        await query.answer(
-            "🎯 Correct!",
-            show_alert=False,
-        )
-
-        text = (
-            f"{safe(mystery['title'])}\n\n"
-            f"{safe(mystery['success'])}\n\n"
-            "🌸 Mystery solved!"
-        )
-
-        state["mystery"] = None
-        state["mystery_clue"] = 0
-
-        await query.edit_message_text(
-            text,
-            
-            reply_markup=mystery_keyboard(),
-        )
-
-        return
-
-    await query.answer(
-        "❌ Not this one. Try again!",
-        show_alert=False,
-    )
 
 
 # ============================================================
@@ -1263,7 +719,12 @@ async def show_admin_menu(
 
         return
 
-    settings = get_settings(context)
+    settings = dict(get_settings(context))
+    chat_id = update.effective_chat.id
+
+    # Welcome / goodbye live in persistent group data (shared with the Welcome Studio).
+    settings["welcome"] = welcome_engine.get_flag_now(chat_id, "welcome")
+    settings["goodbye"] = welcome_engine.get_flag_now(chat_id, "goodbye")
 
     text = (
         "👑 Group Admin\n\n"
@@ -1299,6 +760,14 @@ async def toggle_setting(
 
         return
 
+    if setting in ("welcome", "goodbye"):
+        chat = update.effective_chat
+        current = welcome_engine.get_flag_now(chat.id, setting)
+        welcome_engine.set_flag(chat.id, setting, not current, chat.title or "This Group")
+        await answer_callback(update, "✅ Setting updated.")
+        await show_admin_menu(update, context)
+        return
+
     settings = get_settings(context)
 
     if setting not in DEFAULT_GROUP_SETTINGS:
@@ -1330,92 +799,10 @@ async def toggle_setting(
     )
 
 
-# ============================================================
-# WELCOME NEW MEMBER
-# ============================================================
-
-async def welcome_new_member(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-) -> None:
-
-    if not update.message:
-        return
-
-    if not is_group(update):
-        return
-
-    if not setting_enabled(
-        context,
-        "welcome",
-    ):
-        return
-
-    members = update.message.new_chat_members
-
-    if not members:
-        return
-
-    for member in members:
-
-        name = member.first_name or "friend"
-
-        message = random.choice(
-            WELCOME_MESSAGES
-        ).format(
-            name=safe(name)
-        )
-
-        try:
-            await update.message.reply_text(
-                message,
-                
-            )
-        except Exception:
-            pass
 
 
-# ============================================================
-# GOODBYE MEMBER
-# ============================================================
 
-async def goodbye_member(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-) -> None:
 
-    if not update.message:
-        return
-
-    if not is_group(update):
-        return
-
-    if not setting_enabled(
-        context,
-        "goodbye",
-    ):
-        return
-
-    member = update.message.left_chat_member
-
-    if not member:
-        return
-
-    name = member.first_name or "friend"
-
-    message = random.choice(
-        GOODBYE_MESSAGES
-    ).format(
-        name=safe(name)
-    )
-
-    try:
-        await update.message.reply_text(
-            message,
-            
-        )
-    except Exception:
-        pass
 
 
 # ============================================================
@@ -1545,117 +932,13 @@ async def handle_group_callback(
 
 
     # --------------------------------------------------------
-    # STORY
+    # MYSTERY (handled by mystery_engine; old buttons still work)
     # --------------------------------------------------------
 
-    if payload == "story":
-
-        await show_group_story(
-            update,
-            context,
-        )
-
+    if payload in ("mystery", "newmystery", "clue", "hint", "solve") or payload.startswith("answer|"):
+        await query.answer()
+        await mystery_engine.mystery_command(update, context)
         return
-
-
-    # --------------------------------------------------------
-    # MYSTERY
-    # --------------------------------------------------------
-
-    if payload == "mystery":
-
-        if not is_group(update):
-            return
-
-        text = (
-            "🕵️ Group Mystery\n\n"
-            "Ek case choose karo aur clues milkar solve karo."
-        )
-
-        await edit_or_send_group(
-            update,
-            text,
-            mystery_keyboard(),
-        )
-
-        return
-
-
-    # --------------------------------------------------------
-    # NEW MYSTERY
-    # --------------------------------------------------------
-
-    if payload == "newmystery":
-
-        await start_group_mystery(
-            update,
-            context,
-        )
-
-        return
-
-
-    # --------------------------------------------------------
-    # NEXT CLUE
-    # --------------------------------------------------------
-
-    if payload == "clue":
-
-        await next_group_clue(
-            update,
-            context,
-        )
-
-        return
-
-
-    # --------------------------------------------------------
-    # HINT
-    # --------------------------------------------------------
-
-    if payload == "hint":
-
-        await group_mystery_hint(
-            update,
-            context,
-        )
-
-        return
-
-
-    # --------------------------------------------------------
-    # SOLVE
-    # --------------------------------------------------------
-
-    if payload == "solve":
-
-        await show_mystery_solve(
-            update,
-            context,
-        )
-
-        return
-
-
-    # --------------------------------------------------------
-    # ANSWER
-    # --------------------------------------------------------
-
-    if payload.startswith("answer|"):
-
-        answer = payload.split(
-            "|",
-            1,
-        )[1]
-
-        await check_mystery_answer(
-            update,
-            context,
-            answer,
-        )
-
-        return
-
 
     # --------------------------------------------------------
     # FUN MENU
@@ -1792,42 +1075,19 @@ async def group_mood_command(
     )
 
 
-async def group_story_command(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-) -> None:
-
-    if not is_group(update):
-
-        await update.effective_message.reply_text(
-            "📖 Ye group feature hai."
-        )
-
-        return
-
-    await show_group_story(
-        update,
-        context,
-    )
 
 
 async def group_mystery_command(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ) -> None:
-
     if not is_group(update):
-
         await update.effective_message.reply_text(
-            "🕵️ Ye group feature hai."
+            "🕵️ Ye group feature hai. Private chat mein /mystery use karo."
         )
-
         return
 
-    await start_group_mystery(
-        update,
-        context,
-    )
+    await mystery_engine.mystery_command(update, context)
 
 
 async def group_fun_command(
@@ -1895,13 +1155,6 @@ def register_group_handlers(application) -> None:
 
     application.add_handler(
         CommandHandler(
-            "groupstory",
-            group_story_command,
-        )
-    )
-
-    application.add_handler(
-        CommandHandler(
             "groupmystery",
             group_mystery_command,
         )
@@ -1936,8 +1189,6 @@ def register_group_handlers(application) -> None:
 
 __all__ = [
     "GROUP_MOODS",
-    "GROUP_STORIES",
-    "GROUP_MYSTERIES",
     "GROUP_FUN",
     "GROUP_QUESTIONS",
     "get_group_state",
@@ -1947,12 +1198,9 @@ __all__ = [
     "is_group",
     "group_command",
     "group_mood_command",
-    "group_story_command",
     "group_mystery_command",
     "group_fun_command",
     "group_question_command",
-    "welcome_new_member",
-    "goodbye_member",
     "handle_group_callback",
     "register_group_handlers",
 ]

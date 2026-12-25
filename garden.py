@@ -85,18 +85,18 @@ async def garden_callback(update:Update,context:ContextTypes.DEFAULT_TYPE):
               + ("🎁 Reward claimed." if qdata["claimed"] else "Complete all three goals to unlock the group reward."))
     elif action=="claim":
         result=world.claim_quest(chat.id,uid,name,title)
-        text=("🎁 *Group quest reward claimed!*\\n40 petals and 60 XP have been added to the shared garden." if result.get("ok") else "⚠️ "+result.get("error","Reward unavailable."))
+        text=("🎁 *Group quest reward claimed!*\n40 petals and 60 XP have been added to the shared garden." if result.get("ok") else "⚠️ "+result.get("error","Reward unavailable."))
     elif action=="weekly":
         qdata=world.weekly_quest_status(chat.id,title)
         p=qdata["progress"]; t=qdata["targets"]
-        text=("🗓️ *Weekly Garden Quest*\\n\\n"
-              f"💧 Water: {p['water']}/{t['water']}\\n"
-              f"🌱 Plant: {p['plant']}/{t['plant']}\\n"
-              f"🌸 Harvest: {p['harvest']}/{t['harvest']}\\n\\n"
+        text=("🗓️ *Weekly Garden Quest*\n\n"
+              f"💧 Water: {p['water']}/{t['water']}\n"
+              f"🌱 Plant: {p['plant']}/{t['plant']}\n"
+              f"🌸 Harvest: {p['harvest']}/{t['harvest']}\n\n"
               + ("🎁 Weekly reward claimed." if qdata["claimed"] else "Complete all objectives this week to unlock 120 petals + 180 XP."))
     elif action=="claimweekly":
         result=world.claim_weekly_quest(chat.id,uid,name,title)
-        text=("🏆 *Weekly reward claimed!*\\n120 petals and 180 XP added to the shared garden." if result.get("ok") else "⚠️ "+result.get("error","Reward unavailable."))
+        text=("🏆 *Weekly reward claimed!*\n120 petals and 180 XP added to the shared garden." if result.get("ok") else "⚠️ "+result.get("error","Reward unavailable."))
     elif action=="collection":
         items=world.collection(chat.id,title)
         text="💎 *Garden Collection*\n\n"+("\n".join(f"• {k.replace(':',' — ')} × {v}" for k,v in sorted(items.items())) if items else "No flowers collected yet. Plant a seed and return when it is ready.")

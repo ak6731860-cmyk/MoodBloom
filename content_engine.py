@@ -2,13 +2,11 @@
 # MOODBLOOM — CONTENT ENGINE
 # ============================================================
 # Handles:
-#   📖 Stories
 #   🕵️ Mysteries
 #   🎁 Mystery Box Rewards
 #   📊 User content history
 #
 # Works with:
-#   story_engine.py
 #   mystery_engine.py
 #   reward_engine.py
 #
@@ -37,7 +35,6 @@ CONTENT_DIR = DATA_DIR / "content"
 
 USER_CONTENT_DIR = DATA_DIR / "user_content"
 
-STORIES_FILE = CONTENT_DIR / "stories.json"
 
 MYSTERIES_FILE = CONTENT_DIR / "mysteries.json"
 
@@ -45,64 +42,6 @@ REWARDS_FILE = CONTENT_DIR / "rewards.json"
 
 HISTORY_FILE = USER_CONTENT_DIR / "history.json"
 
-
-# ============================================================
-# DEFAULT STORIES
-# ============================================================
-
-DEFAULT_STORIES = [
-    {
-        "id": "moonlight_secret",
-        "title": "🌙 The Secret of Moonlight",
-        "description": (
-            "A mysterious flower, a forgotten garden and a secret "
-            "that appears only after midnight."
-        ),
-        "difficulty": "medium",
-        "moods": [
-            "calm",
-            "curious",
-            "sad",
-            "mysterious",
-        ],
-        "parts": 10,
-        "story_engine": True,
-    },
-    {
-        "id": "door_213",
-        "title": "🚪 The Door at 2:13 AM",
-        "description": (
-            "Every night at 2:13 AM, a locked door appears "
-            "in an empty hallway."
-        ),
-        "difficulty": "medium",
-        "moods": [
-            "curious",
-            "mysterious",
-            "scared",
-            "excited",
-        ],
-        "parts": 10,
-        "story_engine": True,
-    },
-    {
-        "id": "last_train",
-        "title": "🚂 The Last Train",
-        "description": (
-            "A train arrives at a station that does not exist "
-            "on any map."
-        ),
-        "difficulty": "hard",
-        "moods": [
-            "curious",
-            "sad",
-            "mysterious",
-            "adventurous",
-        ],
-        "parts": 12,
-        "story_engine": True,
-    },
-]
 
 
 # ============================================================
@@ -209,17 +148,6 @@ DEFAULT_REWARDS = [
         "rarity": "epic",
         "weight": 5,
     },
-    {
-        "id": "story_ticket",
-        "name": "📖 Story Ticket",
-        "description": (
-            "A special ticket for future story content."
-        ),
-        "type": "item",
-        "value": 1,
-        "rarity": "legendary",
-        "weight": 2,
-    },
 ]
 
 
@@ -232,7 +160,6 @@ class ContentEngine:
     Central content manager for MoodBloom.
 
     Responsible for:
-        - stories
         - mysteries
         - rewards
         - user history
@@ -241,11 +168,6 @@ class ContentEngine:
     def __init__(self) -> None:
 
         self._ensure_directories()
-
-        self.stories = self._load_or_create(
-            STORIES_FILE,
-            DEFAULT_STORIES,
-        )
 
         self.mysteries = self._load_or_create(
             MYSTERIES_FILE,
@@ -256,6 +178,13 @@ class ContentEngine:
             REWARDS_FILE,
             DEFAULT_REWARDS,
         )
+
+        # Story feature was removed: drop its leftovers from data saved by older versions.
+        self.rewards = [r for r in self.rewards if isinstance(r, dict) and r.get("id") != "story_ticket"]
+        try:
+            (CONTENT_DIR / "stories.json").unlink(missing_ok=True)
+        except OSError:
+            pass
 
         self.history = self._load_or_create(
             HISTORY_FILE,
@@ -355,12 +284,6 @@ class ContentEngine:
     # SAVE METHODS
     # ========================================================
 
-    def _save_stories(self) -> None:
-
-        self._save_file(
-            STORIES_FILE,
-            self.stories,
-        )
 
     def _save_mysteries(self) -> None:
 
@@ -397,8 +320,6 @@ class ContentEngine:
     def _new_user_history(self) -> Dict[str, Any]:
 
         return {
-            "stories_seen": [],
-            "story_completions": [],
             "mysteries_seen": [],
             "mystery_completions": [],
             "box_opens": 0,
@@ -431,181 +352,10 @@ class ContentEngine:
 
         return history
 
-    # ========================================================
-    # STORIES
-    # ========================================================
 
-    def get_all_stories(self) -> List[Dict[str, Any]]:
 
-        return list(self.stories)
 
-    def get_story_by_id(
-        self,
-        story_id: str,
-    ) -> Optional[Dict[str, Any]]:
 
-        for story in self.stories:
-
-            if story.get("id") == story_id:
-
-                return story
-
-        return None
-
-    def get_story(
-        self,
-        user_id: Optional[int] = None,
-        mood: Optional[str] = None,
-        difficulty: Optional[str] = None,
-    ) -> Optional[Dict[str, Any]]:
-
-        stories = list(self.stories)
-
-        if mood:
-
-            mood = mood.lower().strip()
-
-            matching = [
-                story
-                for story in stories
-                if mood in [
-                    str(item).lower()
-                    for item in story.get(
-                        "moods",
-                        [],
-                    )
-                ]
-            ]
-
-            if matching:
-
-                stories = matching
-
-        if difficulty:
-
-            difficulty = difficulty.lower().strip()
-
-            matching = [
-                story
-                for story in stories
-                if str(
-                    story.get(
-                        "difficulty",
-                        "",
-                    )
-                ).lower() == difficulty
-            ]
-
-            if matching:
-
-                stories = matching
-
-        # Prefer unseen stories for a user.
-        if user_id is not None:
-
-            history = self.get_user_history(
-                user_id
-            )
-
-            seen = set(
-                history.get(
-                    "stories_seen",
-                    [],
-                )
-            )
-
-            unseen = [
-                story
-                for story in stories
-                if story.get("id") not in seen
-            ]
-
-            if unseen:
-
-                stories = unseen
-
-        if not stories:
-
-            return None
-
-        selected = random.choice(
-            stories
-        )
-
-        if user_id is not None:
-
-            history = self.get_user_history(
-                user_id
-            )
-
-            story_id = selected.get("id")
-
-            if (
-                story_id
-                and story_id
-                not in history["stories_seen"]
-            ):
-
-                history["stories_seen"].append(
-                    story_id
-                )
-
-                self._save_history()
-
-        return selected
-
-    def mark_story_seen(
-        self,
-        user_id: int,
-        story_id: str,
-    ) -> None:
-
-        history = self.get_user_history(
-            user_id
-        )
-
-        if story_id not in history["stories_seen"]:
-
-            history["stories_seen"].append(
-                story_id
-            )
-
-            self._save_history()
-
-    def complete_story(
-        self,
-        user_id: int,
-        story_id: str,
-        ending_type: Optional[str] = None,
-        reward_xp: Optional[int] = None,
-    ) -> Dict[str, Any]:
-
-        history = self.get_user_history(
-            user_id
-        )
-
-        completion = {
-            "story_id": story_id,
-            "ending_type": ending_type,
-            "reward_xp": int(
-                reward_xp or 0
-            ),
-        }
-
-        history["story_completions"].append(
-            completion
-        )
-
-        self._save_history()
-
-        return {
-            "success": True,
-            "story_id": story_id,
-            "ending_type": ending_type,
-            "xp": int(
-                reward_xp or 0
-            ),
-        }
 
     # ========================================================
     # MYSTERIES
@@ -950,32 +700,6 @@ class ContentEngine:
     # ADD CONTENT
     # ========================================================
 
-    def add_story(
-        self,
-        story: Dict[str, Any],
-    ) -> bool:
-
-        story_id = story.get("id")
-
-        if not story_id:
-
-            return False
-
-        existing = self.get_story_by_id(
-            story_id
-        )
-
-        if existing:
-
-            return False
-
-        self.stories.append(
-            story
-        )
-
-        self._save_stories()
-
-        return True
 
     def add_mystery(
         self,
@@ -1041,7 +765,6 @@ class ContentEngine:
 
     def get_stats(self) -> Dict[str, int]:
 
-        total_completions = 0
         total_mystery_completions = 0
         total_box_opens = 0
 
@@ -1052,13 +775,6 @@ class ContentEngine:
                 dict,
             ):
                 continue
-
-            total_completions += len(
-                history.get(
-                    "story_completions",
-                    [],
-                )
-            )
 
             total_mystery_completions += len(
                 history.get(
@@ -1075,9 +791,6 @@ class ContentEngine:
             )
 
         return {
-            "stories": len(
-                self.stories
-            ),
             "mysteries": len(
                 self.mysteries
             ),
@@ -1086,9 +799,6 @@ class ContentEngine:
             ),
             "users": len(
                 self.history
-            ),
-            "story_completions": (
-                total_completions
             ),
             "mystery_completions": (
                 total_mystery_completions
@@ -1125,10 +835,6 @@ class ContentEngine:
         self,
     ) -> None:
 
-        self.stories = list(
-            DEFAULT_STORIES
-        )
-
         self.mysteries = list(
             DEFAULT_MYSTERIES
         )
@@ -1137,7 +843,6 @@ class ContentEngine:
             DEFAULT_REWARDS
         )
 
-        self._save_stories()
         self._save_mysteries()
         self._save_rewards()
 
@@ -1153,17 +858,6 @@ content_engine = ContentEngine()
 # CONVENIENCE FUNCTIONS
 # ============================================================
 
-def get_story(
-    user_id: Optional[int] = None,
-    mood: Optional[str] = None,
-    difficulty: Optional[str] = None,
-) -> Optional[Dict[str, Any]]:
-
-    return content_engine.get_story(
-        user_id=user_id,
-        mood=mood,
-        difficulty=difficulty,
-    )
 
 
 def get_mystery(
@@ -1193,10 +887,8 @@ def get_mystery_box_reward(
 __all__ = [
     "ContentEngine",
     "content_engine",
-    "get_story",
     "get_mystery",
     "get_mystery_box_reward",
-    "LONG_STORIES" if False else "DEFAULT_STORIES",
     "DEFAULT_MYSTERIES",
     "DEFAULT_REWARDS",
 ]
