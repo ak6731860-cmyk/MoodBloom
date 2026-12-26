@@ -55,6 +55,15 @@ import owner_tools
 import daily_prefs
 import media_stats
 import social_actions
+import common
+import economy
+import couples
+import badges
+import fun_pack
+import games
+import group_tools
+import pet
+import menu_v7
 import welcome_engine
 import group_extras
 import garden
@@ -2554,6 +2563,12 @@ async def start(
     user_id = user.id
 
     try:
+        if await fun_pack.start_payload(update, context):
+            return
+    except Exception as payload_error:
+        print("start payload error:", payload_error)
+
+    try:
 
         history = database.get_user_history(
             user_id
@@ -3852,6 +3867,7 @@ async def help_command(
         "🚫 */cancel* — Cancel current setup\n"
         "👥 */grouphelp* — Group guide\n"
         "ℹ️ */about* — About MoodBloom\n"
+        + menu_v7.HELP_V7
     )
 
     await update.message.reply_text(
@@ -7135,7 +7151,7 @@ PRIVATE_COMMANDS = [
     ("cancel", "Cancel current setup"),
     ("help", "Show help"),
     ("about", "About MoodBloom"),
-] + social_actions.command_menu()
+] + menu_v7.PRIVATE_EXTRA + social_actions.command_menu()
 
 GROUP_COMMANDS = [
     ("group", "Group dashboard"),
@@ -7155,21 +7171,32 @@ GROUP_COMMANDS = [
     ("grouphelp", "Group guide"),
     ("myid", "Show IDs"),
     ("help", "Show help"),
-] + social_actions.command_menu()
+] + menu_v7.GROUP_EXTRA + [c for c in social_actions.command_menu() if c[0] not in {x[0] for x in menu_v7.GROUP_EXTRA}]
+
+
+def _cmds(pairs):
+    """BotCommand list without duplicates, max 100 (Telegram limit)."""
+    seen, out = set(), []
+    for command, description in pairs:
+        if command in seen:
+            continue
+        seen.add(command)
+        out.append(BotCommand(command, description[:256]))
+    return out[:100]
 
 
 async def register_bot_commands(bot):
     """Publish command menus: private chats, groups, and owner-only commands for the owner."""
     try:
-        await bot.set_my_commands([BotCommand(c, d) for c, d in PRIVATE_COMMANDS], scope=BotCommandScopeAllPrivateChats())
-        await bot.set_my_commands([BotCommand(c, d) for c, d in PRIVATE_COMMANDS])
-        await bot.set_my_commands([BotCommand(c, d) for c, d in GROUP_COMMANDS], scope=BotCommandScopeAllGroupChats())
+        await bot.set_my_commands(_cmds(PRIVATE_COMMANDS), scope=BotCommandScopeAllPrivateChats())
+        await bot.set_my_commands(_cmds(PRIVATE_COMMANDS))
+        await bot.set_my_commands(_cmds(GROUP_COMMANDS), scope=BotCommandScopeAllGroupChats())
     except Exception as error:
         print("Command registration error:", error)
     for owner_id in config.OWNER_IDS:
         try:
             await bot.set_my_commands(
-                [BotCommand(c, d) for c, d in owner_tools.OWNER_COMMANDS + [x for x in PRIVATE_COMMANDS if x[0] != "myid"]][:100],
+                _cmds(owner_tools.OWNER_COMMANDS + [x for x in PRIVATE_COMMANDS if x[0] != "myid"]),
                 scope=BotCommandScopeChat(chat_id=owner_id),
             )
         except Exception as error:
@@ -7436,7 +7463,7 @@ def main():
             post_init
         )
         .post_shutdown(
-            media_stats.post_shutdown
+            common.post_shutdown
         )
         .persistence(
             build_persistence()
@@ -7488,6 +7515,14 @@ def main():
     media_stats.register_handlers(application)
     daily_prefs.register_handlers(application)
     social_actions.register_handlers(application)
+    economy.register_handlers(application)
+    couples.register_handlers(application)
+    badges.register_handlers(application)
+    fun_pack.register_handlers(application)
+    games.register_handlers(application)
+    group_tools.register_handlers(application)
+    pet.register_handlers(application)
+    common.register_flush(application)
     welcome_engine.register_welcome_handlers(application)
     group_extras.register_group_extras(application)
     garden.register_handlers(application)

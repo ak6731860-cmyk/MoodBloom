@@ -95,3 +95,22 @@ Is environment mein internet nahi tha, isliye bot asli Telegram se connect karke
 
 ## /ownerstats me media counts
 Total/Text/Photo/Video/GIF/Sticker/Voice/Audio/Files/Commands (aaj -> total) + top groups. Counting is update ke baad se shuru hoti hai.
+
+---
+## V7 (Batch 1) — Naye features
+
+**Economy:** /wallet /checkin /spin /flip /slots /pay /shop /bag /toprich /invite (referral)
+**Social:** /topgiver /topreceived /streaks (friend streak), "Mera bhi banao" button
+**Couple/BFF:** /propose /bff /couple /bffs /unbff /match /breakup + anniversary reminder (09:00 IST)
+**Badges:** /badges (21 badges, character card par tagline/theme shop se)
+**Fun:** /roast /compliment /kundli /thought /funfact /truth /dare /tod /dareofday /wouldyou /wanted /certificate /quote (reply) /askme /admirer /anon
+**Games:** /wordle /guessnum /wordchain /endgame
+**Pet:** /pet /petname
+**Group tools (admin):** /antispam (default OFF) /linkfilter /warn /unwarn /warns /warnlimit /addreply /delreply /replies /giveaway /drops (gift drops default ON) /quest /setquest /challenge
+
+Notes:
+- Sab commands Telegram menu me dikhte hain (bot start par set hote hain).
+- GIF/sticker online sources (nekos.best / sticker set) test nahi ho paye; na mile to text-only chalega. Owner /addmedia se apna media add kar sakta hai.
+- Word chain me koi dictionary check nahi; Wordle ki word list 629 words ki hai.
+- Anti-spam/warn ke liye bot ko group admin banana zaroori hai.
+- Pending (Batch 2): weekly report card, mood weather map, habit tracker, voice/photo reminders, scheduled /cast, SQLite migration, personas, festival modes, etc.

@@ -133,6 +133,10 @@ TEXT = (247, 242, 252)
 MUTED = (178, 172, 204)
 
 
+# Optional hooks installed by badges.install_card_hooks(): user_id -> theme key / footer tagline.
+CARD_HOOKS = {"theme": None, "tagline": None}
+
+
 def theme_for_level(level: int) -> dict:
     for minimum, key in _TIER_BY_LEVEL:
         if level >= minimum:
@@ -452,6 +456,13 @@ def render_card(user_id: int, name="Member", avatar_bytes=None, mode: str = "id"
     level = _level(xp)
     title = _rank(level)
     th = theme_for_level(level)
+    try:
+        if CARD_HOOKS["theme"]:
+            override = CARD_HOOKS["theme"](user_id)
+            if override in THEMES:
+                th = THEMES[override]
+    except Exception:
+        pass
     A, A2, A3 = th["accent"], th["accent2"], th["accent3"]
 
     im = _background(W, H, th)
@@ -606,6 +617,12 @@ def render_card(user_id: int, name="Member", avatar_bytes=None, mode: str = "id"
     else:
         line1 = "A LIVING SNAPSHOT OF YOUR WORDS & ACTIONS"
         line2 = "KEEP IT KIND   ·   KEEP IT BLOOMING"
+        try:
+            tagline = CARD_HOOKS["tagline"](user_id) if CARD_HOOKS["tagline"] else None
+            if tagline:
+                line1 = tagline
+        except Exception:
+            pass
     d = ImageDraw.Draw(im)
     f1 = _serif(24)
     line1 = _ellipsize(d, line1, f1, W - 240)

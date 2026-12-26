@@ -40,6 +40,11 @@ GROUP_HELP = (
     "• /dailymsgs — morning/afternoon/night messages ON/OFF\n\n"
     "💡 Tip: make MoodBloom an admin so join/leave cards always work."
 )
+try:
+    import menu_v7
+    GROUP_HELP = GROUP_HELP.replace("🛡️ ADMINS\n", menu_v7.GROUP_GUIDE_V7 + "🛡️ ADMINS\n", 1)
+except Exception:
+    pass
 
 
 def _btn(text: str, data: str) -> InlineKeyboardButton:

@@ -28,6 +28,9 @@ from telegram.error import TelegramError
 from telegram.ext import Application, CommandHandler, ContextTypes
 
 import config
+import common
+from common import JsonStore
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from text_entities import EntityText
 
 DATA_DIR = Path(config.DATA_FILE).parent
@@ -189,7 +192,8 @@ def command_menu() -> list[tuple[str, str]]:
 def help_text() -> str:
     lines = ["💞 FUN COMMANDS", "Kisi ke message par reply karke likho:", ""]
     lines += [f"/{name} — {spec['desc']}" for name, spec in ACTIONS.items()]
-    lines += ["", "Bina reply ke command doge to bot yaad dila dega 😊"]
+    lines += ["", "🏆 /topgiver • /topreceived • 🔥 /streaks",
+              "Bina reply ke command doge to bot yaad dila dega 😊"]
     return "\n".join(lines)
 
 
@@ -210,14 +214,90 @@ def _write(path: Path, data) -> None:
     tmp.replace(path)
 
 
-def _bump_received(user_id: int, action: str) -> int:
-    global _stats_cache
-    if _stats_cache is None:
-        _stats_cache = _read(STATS_FILE, {})
-    entry = _stats_cache.setdefault(str(user_id), {})
-    entry[action] = int(entry.get(action, 0)) + 1
-    _write(STATS_FILE, _stats_cache)
-    return entry[action]
+stats = JsonStore("social2.json")
+for _key in ("received", "given", "chat", "week", "pairs"):
+    stats.data.setdefault(_key, {})
+if STATS_FILE.exists() and not stats.data.get("_migrated"):  # one-time import of V6.1 counters
+    for _uid, _acts in _read(STATS_FILE, {}).items():
+        if isinstance(_acts, dict):
+            stats.data["received"].setdefault(_uid, {}).update(_acts)
+    stats.data["_migrated"] = True
+    stats.touch()
+
+
+def _inc(bucket: dict, key: str, sub: str | None = None) -> None:
+    if sub is None:
+        bucket[key] = int(bucket.get(key, 0)) + 1
+    else:
+        entry = bucket.setdefault(key, {})
+        entry[sub] = int(entry.get(sub, 0)) + 1
+
+
+def pair_key(a: int, b: int) -> str:
+    return f"{min(a, b)}:{max(a, b)}"
+
+
+def user_totals(uid, which: str) -> dict[str, int]:
+    return stats.data[which].get(str(uid), {})
+
+
+def friend_streak_live(entry: dict) -> int:
+    if entry.get("last_day") in (common.today(), common.yesterday()):
+        return int(entry.get("streak", 0))
+    return 0
+
+
+def friend_streaks(uid) -> list[tuple[int, int, int]]:
+    """[(other_user_id, current_streak, best_streak)] sorted by current streak."""
+    rows = []
+    for key, entry in stats.data["pairs"].items():
+        a, b = key.split(":")
+        if str(uid) in (a, b):
+            other = int(b if str(uid) == a else a)
+            rows.append((other, friend_streak_live(entry), int(entry.get("best", 0))))
+    return sorted(rows, key=lambda r: (r[1], r[2]), reverse=True)
+
+
+def best_friend_streak(uid) -> int:
+    return max((r[2] for r in friend_streaks(uid)), default=0)
+
+
+def record_action(chat_id: int, giver: User, receiver: User, action: str) -> dict:
+    """Update every counter, friend streak and group hooks. Returns info for the message."""
+    g, r = str(giver.id), str(receiver.id)
+    common.remember(giver)
+    common.remember(receiver)
+    _inc(stats.data["given"], g, action)
+    _inc(stats.data["received"], r, action)
+    if chat_id < 0:
+        chat = stats.data["chat"].setdefault(str(chat_id), {"given": {}, "received": {}})
+        _inc(chat["given"], g)
+        _inc(chat["received"], r)
+    week = stats.data["week"].setdefault(common.week_key(), {"given": {}, "received": {}})
+    _inc(week["given"], g)
+    _inc(week["received"], r)
+    for old in [k for k in stats.data["week"] if k != common.week_key()][:-4]:
+        stats.data["week"].pop(old, None)
+    # friend streak: counts a day only when BOTH people gave each other something that day
+    entry = stats.data["pairs"].setdefault(pair_key(giver.id, receiver.id), {})
+    if entry.get("day") != common.today():
+        entry["day"], entry["flags"] = common.today(), []
+    flag = f"{giver.id}>{receiver.id}"
+    if flag not in entry["flags"]:
+        entry["flags"].append(flag)
+    streak_now, grew = friend_streak_live(entry), False
+    if len(entry["flags"]) >= 2 and entry.get("last_day") != common.today():
+        entry["streak"] = (int(entry.get("streak", 0)) + 1) if entry.get("last_day") == common.yesterday() else 1
+        entry["last_day"] = common.today()
+        entry["best"] = max(int(entry.get("best", 0)), entry["streak"])
+        streak_now, grew = entry["streak"], True
+    stats.touch()
+    try:
+        import group_tools
+        group_tools.on_social(chat_id, giver.id, receiver.id, action)
+    except Exception as exc:
+        print("social: group hook skipped:", exc)
+    return {"count": int(stats.data["received"][r].get(action, 0)), "streak": streak_now, "grew": grew}
 
 
 # ------------------------------------------------------------------ media
@@ -296,7 +376,7 @@ def _love_tier(percent: int) -> str:
     return "Thoda aur time do, pyaar badhega 🌱"
 
 
-def build_message(action: str, giver: User, receiver: User, count: int | None = None) -> EntityText:
+def build_message(action: str, giver: User, receiver: User, count: int | None = None, streak: int = 0) -> EntityText:
     spec = ACTIONS[action]
     et = EntityText().add(spec["banner"] + "\n")
     if action == "heart":
@@ -312,6 +392,8 @@ def build_message(action: str, giver: User, receiver: User, count: int | None = 
         _add_template(et, random.choice(spec["texts"]), giver, receiver)
     if count:
         et.add("\n\n📊 ").mention(receiver).add(f" ko ab tak kul {count} {spec['unit']} mil chuke hain")
+    if streak >= 2:
+        et.add(f"\n🔥 Friend streak: {streak} din")
     return et
 
 
@@ -355,20 +437,22 @@ async def action_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     elif target.id == bot_user.id:
         et = _special_message(action, "bot", sender)
     else:
-        try:
-            count = _bump_received(target.id, action)
-        except OSError:
-            count = None
-        et = build_message(action, sender, target, count)
+        info = record_action(message.chat_id, sender, target, action)
+        et = build_message(action, sender, target, info["count"], info["streak"])
         reply_to = target_msg.message_id
+        if info["grew"] and info["streak"] >= 2:
+            pass
 
     media = await _pick_media(context.bot, action)
+    markup = InlineKeyboardMarkup([[InlineKeyboardButton(
+        f"{spec['emoji']} Mera bhi banao", url=common.deep_link(context.bot.username, f"try_{action}"))]])
     try:
         if media and media[0] == "animation":
             try:
                 await context.bot.send_animation(
                     message.chat_id, media[1], caption=et.text, caption_entities=et.entities,
-                    reply_to_message_id=reply_to, allow_sending_without_reply=True)
+                    reply_markup=markup, reply_to_message_id=reply_to, allow_sending_without_reply=True)
+                await _after_action(context, message.chat_id, sender)
                 return
             except TelegramError as exc:
                 print("Social actions: GIF send failed, falling back:", exc)
@@ -380,16 +464,77 @@ async def action_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
                     message.chat_id, media[1], reply_to_message_id=reply_to,
                     allow_sending_without_reply=True)
                 await context.bot.send_message(
-                    message.chat_id, et.text, entities=et.entities,
+                    message.chat_id, et.text, entities=et.entities, reply_markup=markup,
                     reply_to_message_id=sent.message_id, allow_sending_without_reply=True)
+                await _after_action(context, message.chat_id, sender)
                 return
             except TelegramError as exc:
                 print("Social actions: sticker send failed, text only:", exc)
         await context.bot.send_message(
-            message.chat_id, et.text, entities=et.entities,
+            message.chat_id, et.text, entities=et.entities, reply_markup=markup,
             reply_to_message_id=reply_to, allow_sending_without_reply=True)
+        await _after_action(context, message.chat_id, sender)
     except TelegramError as exc:
         print("Social actions error:", exc)
+
+
+async def _after_action(context: ContextTypes.DEFAULT_TYPE, chat_id: int, giver: User) -> None:
+    """Small coin reward for spreading love + badge check."""
+    try:
+        import economy
+        if not common.on_cooldown(f"love_coin{giver.id}", 60):
+            economy.add_coins(giver.id, 2, "social")
+        import badges
+        await badges.announce_new(context, chat_id, giver)
+    except Exception as exc:
+        print("social: post-action hook skipped:", exc)
+
+
+def _rank_lines(counts: dict[str, int], limit: int = 10) -> list[str]:
+    medals = ["🥇", "🥈", "🥉"] + ["▫️"] * 7
+    rows = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:limit]
+    return [f"{medals[i]} {common.name_of(uid)} — {n:,}" for i, (uid, n) in enumerate(rows)]
+
+
+async def leaderboard_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message, chat = update.effective_message, update.effective_chat
+    if not message or not chat:
+        return
+    giver = common.command_name(update) == "topgiver"
+    which = "given" if giver else "received"
+    args = [a.lower() for a in (context.args or [])]
+    action = ALIASES.get(args[0], args[0]) if args and ALIASES.get(args[0], args[0]) in ACTIONS else None
+    weekly = "week" in args
+    in_group = chat.type in ("group", "supergroup")
+    if action:
+        counts = {uid: int(acts.get(action, 0)) for uid, acts in stats.data[which].items() if acts.get(action)}
+        scope = f"{ACTIONS[action]['emoji']} {action} (global)"
+    elif weekly:
+        counts = stats.data["week"].get(common.week_key(), {}).get(which, {})
+        scope = "is hafte (global)"
+    elif in_group:
+        counts = stats.data["chat"].get(str(chat.id), {}).get(which, {})
+        scope = "is group me"
+    else:
+        counts = {uid: sum(acts.values()) for uid, acts in stats.data[which].items()}
+        scope = "global"
+    title = "TOP GIVERS 💝" if giver else "MOST LOVED 💖"
+    lines = [common.header("🏆", title), f"📍 {scope}\n"] + _rank_lines(counts)
+    if not counts:
+        lines.append("Abhi koi data nahi. Kisi ko /hug ya /heart bhejo!")
+    lines.append("\nTip: /topgiver week • /topreceived hug")
+    await message.reply_text("\n".join(lines))
+
+
+async def streaks_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user, message = update.effective_user, update.effective_message
+    rows = [r for r in friend_streaks(user.id) if r[1] > 0][:10]
+    lines = [common.header("🔥", "FRIEND STREAKS")]
+    for other, cur, best in rows:
+        lines.append(f"🔥 {cur} din — {common.name_of(other)} (best {best})")
+    if not rows:
+        lines.append("Abhi koi active streak nahi.\nRoz ek dost ko /hug ya /heart bhejo, aur wo bhi aapko bheje — tab streak chalti hai!")
+    await message.reply_text("\n".join(lines))
 
 
 async def fun_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -437,4 +582,6 @@ async def addmedia_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 def register_handlers(application: Application) -> None:
     application.add_handler(CommandHandler(list(ACTIONS) + list(ALIASES), action_command))
     application.add_handler(CommandHandler(["fun", "socialhelp"], fun_command))
+    application.add_handler(CommandHandler(["topgiver", "topreceived"], leaderboard_command))
+    application.add_handler(CommandHandler("streaks", streaks_command))
     application.add_handler(CommandHandler(["addmedia", "clearmedia"], addmedia_command))
