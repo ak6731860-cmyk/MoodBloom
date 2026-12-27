@@ -60,6 +60,8 @@ import economy
 import couples
 import badges
 import fun_pack
+import wellness
+import extras2
 import games
 import group_tools
 import pet
@@ -4750,7 +4752,7 @@ async def handle_mood(
     await edit_menu_message(
         query,
         text,
-        keyboards.back_keyboard(),
+        wellness.with_help(keyboards.back_keyboard(), mood_key),
     )
 
 
@@ -7519,6 +7521,8 @@ def main():
     couples.register_handlers(application)
     badges.register_handlers(application)
     fun_pack.register_handlers(application)
+    wellness.register_handlers(application)
+    extras2.register_handlers(application)
     games.register_handlers(application)
     group_tools.register_handlers(application)
     pet.register_handlers(application)

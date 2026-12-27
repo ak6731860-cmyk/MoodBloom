@@ -114,3 +114,14 @@ Notes:
 - Word chain me koi dictionary check nahi; Wordle ki word list 629 words ki hai.
 - Anti-spam/warn ke liye bot ko group admin banana zaroori hai.
 - Pending (Batch 2): weekly report card, mood weather map, habit tracker, voice/photo reminders, scheduled /cast, SQLite migration, personas, festival modes, etc.
+
+---
+## V7.1 (Batch 2) — Naye features
+
+**Wellness (wellness.py):** /weekly (mood chart card), /weeklyreport on|off (Sunday 8 PM IST auto report), /calm (breathing, quote, mini challenge, shayari, playlist), /shayari, /playlist, /habit (paani/neend/exercise, perfect day = +20 coins), /moodweather (group), /persona (Pyaari Didi / Funny Bhai / Strict Teacher). Sad/tired mood save karne par "Thoda sahara chahiye?" button aata hai.
+**Extras (extras2.py):** /countdown (group birthdays), /bdaycard, /bdaycards on|off (auto card 8:30 AM, default OFF), /festivals on|off (8 AM greeting, default OFF), owner: /festival add|del|list DD-MM text, owner: /castat 21:30 text (ya kisi message par reply), /castlist, /castdel id, /frame [gold|rose|ocean|mint|night] [caption] aur /stickerize (photo par reply).
+
+Notes:
+- Festival me sirf fixed-date tyohaar built-in hain; Diwali/Holi/Eid jaise ki date har saal /festival add se daalni hogi.
+- /calm koi medical help nahi hai; ye message me likha hai.
+- Abhi bhi pending: SQLite migration, bot ka apna mood, caption contest, treasure hunt, Bloom Town, secret santa, antakshari.

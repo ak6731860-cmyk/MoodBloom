@@ -13,6 +13,14 @@ PRIVATE_EXTRA = [
     ("admirer", "Send a secret admirer message"),
     ("dailymsgs", "Daily messages ON/OFF"),
     ("thought", "Thought of the day"),
+    ("weekly", "Your weekly mood report card"),
+    ("calm", "Feeling low? Breathing, quotes, help"),
+    ("habit", "Water / sleep / exercise tracker"),
+    ("shayari", "Mood shayari"),
+    ("playlist", "Mood song playlist"),
+    ("persona", "Change bot's talking style"),
+    ("frame", "Reply to photo: add a frame"),
+    ("stickerize", "Reply to photo: make a sticker"),
 ]
 
 GROUP_EXTRA = [
@@ -46,6 +54,13 @@ GROUP_EXTRA = [
     ("topreceived", "Most loved members"),
     ("streaks", "Your friend streaks"),
     ("dailymsgs", "Daily messages ON/OFF (admins)"),
+    ("moodweather", "Group mood weather"),
+    ("countdown", "Upcoming birthdays"),
+    ("bdaycard", "Reply: birthday card"),
+    ("frame", "Reply to photo: add a frame"),
+    ("stickerize", "Reply to photo: make a sticker"),
+    ("calm", "Mood help: breathing, quotes"),
+    ("habit", "Habit tracker"),
 ]
 
 HELP_V7 = (
@@ -59,6 +74,10 @@ HELP_V7 = (
     "😄 *Fun*\n"
     "/roast /compliment /wanted /certificate /quote /kundli /tod /wouldyou /dareofday /thought /funfact\n"
     "/askme /admirer — anonymous (safe) messages\n\n"
+    "🌿 *Wellness*\n"
+    "/weekly /weeklyreport on|off /calm /habit /shayari /playlist /persona /moodweather\n\n"
+    "🖼️ *Tools*\n"
+    "/frame /stickerize (photo par reply) • /countdown /bdaycard /bdaycards on|off /festivals on|off\n\n"
     "🛡️ *Group admins*\n"
     "/antispam /linkfilter /warn /unwarn /warnlimit /addreply /giveaway /drops /setquest /dailymsgs\n"
 )
@@ -72,6 +91,9 @@ GROUP_GUIDE_V7 = (
     "• /topgiver • /topreceived • /streaks • /badges • /pet\n\n"
     "😄 FUN (reply karke)\n"
     "• /roast • /compliment • /wanted • /certificate • /quote • /kundli\n\n"
+    "🌿 WELLNESS & TOOLS\n"
+    "• /moodweather • /countdown • /bdaycard • /calm • /habit\n"
+    "• /frame • /stickerize (photo par reply)\n\n"
     "🛡️ ADMIN TOOLS\n"
     "• /antispam on|off • /linkfilter on|off • /warn • /unwarn • /warnlimit\n"
     "• /addreply word | jawab • /replies • /giveaway 500 coins 10m • /drops on|off\n"
