@@ -666,6 +666,11 @@ async def _send_backup(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     chat = update.effective_chat
     if not chat:
         return
+    try:
+        import common
+        common.flush_all()  # databases live in memory; write them out so the backup is current
+    except Exception:
+        pass
     archive, count = await asyncio.to_thread(build_backup_zip)
     size = len(archive.getbuffer())
     if size > 49 * 1024 * 1024:

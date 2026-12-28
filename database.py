@@ -44,51 +44,84 @@ def ensure_database():
 # LOAD / SAVE
 # ============================================================
 
+_CACHE = None      # whole database lives in memory; disk is written by flush()
+_DIRTY = False
+
+
+def _read_json_file(path):
+    with open(path, "r", encoding="utf-8") as file:
+        data = json.load(file)
+    return data if isinstance(data, dict) else None
+
+
 def load_data():
-    """Load complete JSON database safely."""
+    """Return the whole database (cached in memory, loaded from disk once)."""
+    global _CACHE
+
+    if _CACHE is not None:
+        return _CACHE
 
     ensure_database()
+    data = None
 
-    try:
+    for candidate in (DATA_PATH, DATA_PATH.with_suffix(".bak")):
+        try:
+            data = _read_json_file(candidate)
+        except (json.JSONDecodeError, OSError):
+            data = None
+        if data is not None:
+            break
+        if candidate == DATA_PATH and DATA_PATH.exists():
+            # keep the broken file so nothing is lost for good
+            try:
+                DATA_PATH.replace(DATA_PATH.with_name(
+                    DATA_PATH.name + datetime.now().strftime(".broken_%Y%m%d_%H%M%S")))
+                print("⚠️ Main database was unreadable; broken copy kept, trying backup file.")
+            except OSError:
+                pass
 
-        with open(
-            DATA_PATH,
-            "r",
-            encoding="utf-8"
-        ) as file:
-
-            data = json.load(file)
-
-            if isinstance(data, dict):
-                return data
-
-            return {}
-
-    except (
-        json.JSONDecodeError,
-        OSError
-    ):
-
-        return {}
+    _CACHE = data if data is not None else {}
+    return _CACHE
 
 
 def save_data(data):
-    """Save complete database safely."""
+    """Remember the database; it is written to disk by flush() (every few seconds / on exit)."""
+    global _CACHE, _DIRTY
 
-    ensure_database()
+    _CACHE = data
+    _DIRTY = True
 
-    with open(
-        DATA_PATH,
-        "w",
-        encoding="utf-8"
-    ) as file:
 
-        json.dump(
-            data,
-            file,
-            indent=4,
-            ensure_ascii=False
-        )
+def flush():
+    """Atomically write the database to disk if anything changed."""
+    global _DIRTY
+
+    if not _DIRTY or _CACHE is None:
+        return False
+
+    try:
+        DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp = DATA_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(_CACHE, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        if DATA_PATH.exists():
+            try:
+                DATA_PATH.replace(DATA_PATH.with_suffix(".bak"))
+            except OSError:
+                pass
+        tmp.replace(DATA_PATH)
+        _DIRTY = False
+        return True
+    except (OSError, TypeError, ValueError) as error:
+        print("⚠️ Database flush failed (will retry):", error)
+        return False
+
+
+def reload():
+    """Forget the in-memory copy (call after a backup restore)."""
+    global _CACHE, _DIRTY
+
+    _CACHE = None
+    _DIRTY = False
 
 
 # ============================================================

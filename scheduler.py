@@ -15,6 +15,7 @@
 # ============================================================
 
 from datetime import datetime, time
+import asyncio
 import hashlib
 
 from telegram.ext import ContextTypes
@@ -238,10 +239,22 @@ async def _send_message(
 
     try:
 
-        await context.bot.send_message(
-            chat_id=int(chat_id),
-            text=text,
-        )
+        for attempt in (1, 2):
+            try:
+                await context.bot.send_message(
+                    chat_id=int(chat_id),
+                    text=text,
+                )
+                break
+            except Exception as flood_error:
+                # Telegram flood limit: wait the requested time once, then retry.
+                wait = getattr(flood_error, "retry_after", None)
+                if attempt == 1 and wait is not None:
+                    await asyncio.sleep(min(float(wait), 30) + 1)
+                    continue
+                raise
+
+        await asyncio.sleep(0.05)  # ~20 msgs/second: stays under Telegram's broadcast limit
 
         return True
 

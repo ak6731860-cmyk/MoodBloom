@@ -13,12 +13,10 @@ PRIVATE_EXTRA = [
     ("admirer", "Send a secret admirer message"),
     ("dailymsgs", "Daily messages ON/OFF"),
     ("thought", "Thought of the day"),
-    ("weekly", "Your weekly mood report card"),
     ("calm", "Feeling low? Breathing, quotes, help"),
     ("habit", "Water / sleep / exercise tracker"),
     ("shayari", "Mood shayari"),
     ("playlist", "Mood song playlist"),
-    ("persona", "Change bot's talking style"),
     ("frame", "Reply to photo: add a frame"),
     ("stickerize", "Reply to photo: make a sticker"),
 ]
@@ -45,7 +43,6 @@ GROUP_EXTRA = [
     ("tod", "Truth or Dare"),
     ("wouldyou", "Would you rather poll"),
     ("wordle", "Play Wordle together"),
-    ("wordchain", "Word chain game"),
     ("guessnum", "Guess the number"),
     ("giveaway", "Admins: start a giveaway"),
     ("quest", "Monthly group quest"),
@@ -66,7 +63,7 @@ GROUP_EXTRA = [
 HELP_V7 = (
     "\n💰 *Coins & games*\n"
     "/wallet /checkin /spin /flip /slots /shop /bag /pay /toprich /invite\n"
-    "/wordle /guessnum /wordchain /endgame\n\n"
+    "/wordle /guessnum /endgame\n\n"
     "💞 *Love & friends* (reply karke)\n"
     "/propose /bff /couple /match /breakup /bffs /streaks\n"
     "/hug /kiss /heart ... poori list: /fun\n"
@@ -75,17 +72,17 @@ HELP_V7 = (
     "/roast /compliment /wanted /certificate /quote /kundli /tod /wouldyou /dareofday /thought /funfact\n"
     "/askme /admirer — anonymous (safe) messages\n\n"
     "🌿 *Wellness*\n"
-    "/weekly /weeklyreport on|off /calm /habit /shayari /playlist /persona /moodweather\n\n"
+    "/weekcard /weeklyreport on|off /calm /habit /shayari /playlist /moodweather\n\n"
     "🖼️ *Tools*\n"
     "/frame /stickerize (photo par reply) • /countdown /bdaycard /bdaycards on|off /festivals on|off\n\n"
     "🛡️ *Group admins*\n"
-    "/antispam /linkfilter /warn /unwarn /warnlimit /addreply /giveaway /drops /setquest /dailymsgs\n"
+    "/antispam /linkfilter /warn /unwarn /warnlimit /addreply /giveaway /drops on (default OFF) /setquest /dailymsgs\n"
 )
 
 GROUP_GUIDE_V7 = (
     "💰 COINS & GAMES\n"
     "• /checkin • /spin • /flip 50 • /slots 50 • /shop • /wallet\n"
-    "• /wordle • /guessnum • /wordchain • /tod • /wouldyou\n\n"
+    "• /wordle • /guessnum • /tod • /wouldyou\n\n"
     "💞 LOVE & FRIENDS (reply karke)\n"
     "• /propose • /bff • /couple • /match • /breakup\n"
     "• /topgiver • /topreceived • /streaks • /badges • /pet\n\n"
@@ -99,3 +96,57 @@ GROUP_GUIDE_V7 = (
     "• /addreply word | jawab • /replies • /giveaway 500 coins 10m • /drops on|off\n"
     "• /quest • /setquest 2000 • /challenge\n\n"
 )
+
+
+# ---------------------------------------------------------------- the menu people actually see
+# Telegram shows the full list when someone taps "/" — keep it short. Every other command
+# still works when typed; /help lists them all.
+
+PRIVATE_MENU = [
+    ("start", "Open MoodBloom"),
+    ("menu", "Open dashboard"),
+    ("mood", "Record your mood"),
+    ("daily", "Today's overview"),
+    ("character", "Your Character ID card"),
+    ("checkin", "Daily check-in bonus 🪙"),
+    ("wallet", "Your coins"),
+    ("shop", "Shop: titles & card themes"),
+    ("spin", "Free daily lucky spin"),
+    ("calm", "Feeling low? Get some support"),
+    ("habit", "Water / sleep / exercise tracker"),
+    ("reminders", "Reminder Studio"),
+    ("remindme", "Quick reminder: /remindme 18:30 | text"),
+    ("goals", "Daily goals"),
+    ("streak", "Your streak"),
+    ("weekcard", "Your weekly mood card"),
+    ("pet", "Your virtual pet"),
+    ("askme", "Anonymous Q&A link"),
+    ("wordle", "Play Wordle"),
+    ("fun", "All hug/kiss/gift commands"),
+    ("settings", "Settings"),
+    ("help", "Show all commands"),
+]
+
+GROUP_MENU = [
+    ("group", "Group dashboard"),
+    ("hug", "Reply to someone: hug 🤗"),
+    ("kiss", "Reply to someone: kiss 😘"),
+    ("heart", "Reply to someone: send a heart"),
+    ("gift", "Reply to someone: send a gift"),
+    ("fun", "All fun commands"),
+    ("propose", "Reply to someone: propose 💞"),
+    ("couple", "Your couple card"),
+    ("quote", "Reply to a message: quote card"),
+    ("wanted", "Reply: WANTED poster"),
+    ("tod", "Truth or Dare"),
+    ("wordle", "Play Wordle together"),
+    ("checkin", "Daily check-in bonus 🪙"),
+    ("slots", "Slot machine: /slots 50"),
+    ("topgiver", "Top givers"),
+    ("chatrank", "Most active members"),
+    ("groupmood", "Group mood"),
+    ("moodweather", "Group mood weather"),
+    ("character", "Your Character ID card"),
+    ("grouphelp", "Group guide"),
+    ("help", "Show all commands"),
+]

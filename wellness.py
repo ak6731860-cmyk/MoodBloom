@@ -1,4 +1,4 @@
-"""Batch 2 wellness pack: weekly report card, mood help (/calm), habit tracker, mood weather, personas."""
+"""Batch 2 wellness pack: weekly report card, mood help (/calm), habit tracker, mood weather."""
 from __future__ import annotations
 
 import asyncio
@@ -17,37 +17,12 @@ import moods
 from common import JsonStore
 
 store = JsonStore("wellness.json")
-for _k in ("persona", "habits", "weekly_off", "weekly_sent"):
-    store.data.setdefault(_k, {} if _k != "weekly_off" else [])
-
-# ------------------------------------------------------------------ personas
-
-PERSONAS = {
-    "didi": ("👩 Pyaari Didi", "Beta, ", " 💕 Khayal rakhna apna."),
-    "bhai": ("😎 Funny Bhai", "Bhai sun, ", " 😂 Chill maar, sab set ho jayega!"),
-    "teacher": ("👩‍🏫 Strict Teacher", "Dhyan se: ", " 📚 Ab apna kaam karo, shabash!"),
-    "default": ("🌸 MoodBloom (normal)", "", ""),
-}
-
-
-def persona_of(uid: int) -> str:
-    key = store.data["persona"].get(str(uid), "default")
-    return key if key in PERSONAS else "default"
-
+for _k in ("habits", "weekly_on", "weekly_sent"):
+    store.data.setdefault(_k, {} if _k != "weekly_on" else [])
+store.data.pop("persona", None)
 
 def say(uid: int, text: str) -> str:
-    _, pre, post = PERSONAS[persona_of(uid)]
-    if not pre and not post:
-        return text
-    return f"{pre}{text[:1].lower() + text[1:] if pre else text}{post}"
-
-
-async def persona_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    uid = update.effective_user.id
-    rows = [[B(("✅ " if persona_of(uid) == k else "") + v[0], callback_data=f"wl|ps|{k}")] for k, v in PERSONAS.items()]
-    await update.effective_message.reply_text(
-        "🎭 BOT PERSONA\n━━━━━━━━━━━━━━━━━━━━\n\nBot aapse kis andaaz me baat kare? "
-        "(Ye /calm, /weekly, /habit jaise messages me dikhega.)", reply_markup=KB(rows))
+    return text
 
 
 # ------------------------------------------------------------------ weekly report
@@ -128,33 +103,31 @@ async def weekly_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if common.on_cooldown(f"weekly{update.effective_user.id}", 20):
         return
     await _send_weekly(context.bot, update.effective_chat.id, update.effective_user)
+    if update.effective_user.id not in store.data["weekly_on"] and update.effective_chat.type == "private":
+        await update.effective_message.reply_text("💡 Har Sunday ye report apne aap chahiye? /weeklyreport on")
 
 
 async def weeklyreport_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     uid, arg = update.effective_user.id, (context.args[0].lower() if context.args else "")
-    off = store.data["weekly_off"]
-    if arg == "off" and uid not in off:
-        off.append(uid)
-    elif arg == "on" and uid in off:
-        off.remove(uid)
+    on = store.data["weekly_on"]
+    if arg == "on" and uid not in on:
+        on.append(uid)
+    elif arg == "off" and uid in on:
+        on.remove(uid)
     elif arg not in ("on", "off"):
         await update.effective_message.reply_text(
-            f"📊 Sunday weekly report: {'OFF ❌' if uid in off else 'ON ✅'}\nUse: /weeklyreport on  ya  /weeklyreport off")
+            f"📊 Sunday auto report: {'ON ✅' if uid in on else 'OFF ❌'}\nChalu karne ke liye: /weeklyreport on\nBand: /weeklyreport off\nAbhi dekhna ho: /weekcard")
         return
     store.touch()
-    await update.effective_message.reply_text(f"📊 Weekly report ab {'OFF ❌' if uid in off else 'ON ✅'} hai.")
+    await update.effective_message.reply_text(f"📊 Sunday auto report ab {'ON ✅' if uid in on else 'OFF ❌'} hai.")
 
 
 async def weekly_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     if common.now().weekday() != 6:  # Sunday only
         return
     wk, sent = common.week_key(), store.data["weekly_sent"]
-    for item in database.get_all_registered_users(active_only=True):
-        try:
-            uid = int(item.get("user_id"))
-        except (TypeError, ValueError):
-            continue
-        if uid in store.data["weekly_off"] or sent.get(str(uid)) == wk or uid < 0:
+    for uid in list(store.data["weekly_on"]):  # opt-in only
+        if sent.get(str(uid)) == wk:
             continue
         if not week_data(uid)["entries"]:
             continue
@@ -383,16 +356,7 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     uid = update.effective_user.id
     if not parts:
         return
-    if parts[0] == "ps" and len(parts) > 1 and parts[1] in PERSONAS:
-        store.data["persona"][str(uid)] = parts[1]
-        store.touch()
-        await q.answer("Persona set ✅")
-        rows = [[B(("✅ " if persona_of(uid) == k else "") + v[0], callback_data=f"wl|ps|{k}")] for k, v in PERSONAS.items()]
-        try:
-            await q.edit_message_text(say(uid, "Done! Ab main isi andaaz me baat karunga/karungi."), reply_markup=KB(rows))
-        except Exception:
-            pass
-    elif parts[0] == "h":
+    if parts[0] == "h":
         note = _habit_apply(uid, parts[1:])
         await q.answer(note or "Saved ✅", show_alert=bool(note))
         try:
@@ -421,14 +385,13 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 def register_handlers(application: Application) -> None:
-    application.add_handler(CommandHandler("weekly", weekly_command))
+    application.add_handler(CommandHandler(["weekcard", "myweek"], weekly_command))
     application.add_handler(CommandHandler("weeklyreport", weeklyreport_command))
     application.add_handler(CommandHandler(["calm", "breathe", "moodhelp"], calm_command))
     application.add_handler(CommandHandler("shayari", shayari_command))
     application.add_handler(CommandHandler("playlist", playlist_command))
     application.add_handler(CommandHandler(["habit", "habits"], habit_command))
     application.add_handler(CommandHandler("moodweather", moodweather_command))
-    application.add_handler(CommandHandler("persona", persona_command))
     application.add_handler(CallbackQueryHandler(callback, pattern=r"^wl\|"))
     if application.job_queue is not None:
         application.job_queue.run_daily(weekly_job, time=dtime(20, 0, tzinfo=config.TIMEZONE), name="moodbloom_weekly")

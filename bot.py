@@ -21,6 +21,7 @@ from telegram.ext import (
     ContextTypes,
     MessageHandler,
     TypeHandler,
+    ApplicationHandlerStop,
     PicklePersistence,
     PersistenceInput,
     filters,
@@ -7119,61 +7120,9 @@ async def handle_group_text(
 # TELEGRAM COMMAND MENUS (private / group / owner scopes)
 # ============================================================
 
-PRIVATE_COMMANDS = [
-    ("start", "Open MoodBloom"),
-    ("menu", "Open dashboard"),
-    ("mood", "Record your mood"),
-    ("daily", "Today's overview"),
-    ("character", "Your Character ID card"),
-    ("mycharacter", "Your mood character reflection"),
-    ("mystery", "Mystery Club"),
-    ("garden", "Bloom Garden"),
-    ("reminders", "Reminder Studio"),
-    ("remindme", "Quick reminder: /remindme 18:30 | text"),
-    ("dailymsgs", "Daily messages ON/OFF"),
-    ("bloom", "Open Bloom Journey"),
-    ("goals", "View daily goals"),
-    ("reward", "Claim daily reward"),
-    ("birthday", "Manage your birthday"),
-    ("study", "Start a study session"),
-    ("notifications", "Notification settings"),
-    ("settings", "Settings"),
-    ("stats", "View statistics"),
-    ("chart", "Mood chart"),
-    ("weekly", "Weekly summary"),
-    ("insights", "Smart insights"),
-    ("profile", "View profile"),
-    ("history", "View history"),
-    ("streak", "View streak"),
-    ("achievements", "View achievements"),
-    ("quote", "Get a quote"),
-    ("motivate", "Get motivation"),
-    ("export", "Export mood history"),
-    ("myid", "Show your Telegram ID"),
-    ("cancel", "Cancel current setup"),
-    ("help", "Show help"),
-    ("about", "About MoodBloom"),
-] + menu_v7.PRIVATE_EXTRA + social_actions.command_menu()
-
-GROUP_COMMANDS = [
-    ("group", "Group dashboard"),
-    ("chatrank", "Most active members"),
-    ("groupmood", "Group mood"),
-    ("groupfun", "Group fun"),
-    ("groupquestion", "Group question"),
-    ("mystery", "Mystery Club"),
-    ("garden", "Group garden"),
-    ("character", "Your Character ID card"),
-    ("remindme", "Remind yourself"),
-    ("remindto", "Reply to someone to remind them"),
-    ("reminders", "Reminder Studio"),
-    ("dailymsgs", "Daily messages ON/OFF (admins)"),
-    ("welcome", "Welcome & Goodbye Studio (admins)"),
-    ("groupbirthday", "Group birthdays"),
-    ("grouphelp", "Group guide"),
-    ("myid", "Show IDs"),
-    ("help", "Show help"),
-] + menu_v7.GROUP_EXTRA + [c for c in social_actions.command_menu() if c[0] not in {x[0] for x in menu_v7.GROUP_EXTRA}]
+# Short, curated menus (full list is in /help). Edit them in menu_v7.py.
+PRIVATE_COMMANDS = menu_v7.PRIVATE_MENU
+GROUP_COMMANDS = menu_v7.GROUP_MENU
 
 
 def _cmds(pairs):
@@ -7451,16 +7400,17 @@ def main():
         )
         .request(
             HTTPXRequest(
-                connection_pool_size=48,
+                connection_pool_size=128,
                 connect_timeout=10,
                 read_timeout=20,
                 write_timeout=20,
-                pool_timeout=5,
+                pool_timeout=15,
                 httpx_kwargs={
                     "verify": telegram_ssl_context,
                 }
             )
         )
+        .concurrent_updates(64)
         .post_init(
             post_init
         )
@@ -7513,6 +7463,17 @@ def main():
     # NEW MOODBLOOM ENGINES
     # ========================================================
 
+    # In-memory databases are written by common.flush_all() every 10 s and on shutdown.
+    for _fn in (database.flush, v4_data.flush, group_data.flush):
+        if _fn not in common.EXTRA_FLUSHERS:
+            common.EXTRA_FLUSHERS.append(_fn)
+
+    async def _flood_guard(update: Update, context: ContextTypes.DEFAULT_TYPE):
+        user = update.effective_user
+        if user is not None and not config.is_owner(user.id) and common.flooding(user.id):
+            raise ApplicationHandlerStop
+
+    application.add_handler(TypeHandler(Update, _flood_guard), group=-100)
     owner_tools.register_owner_handlers(application)
     media_stats.register_handlers(application)
     daily_prefs.register_handlers(application)

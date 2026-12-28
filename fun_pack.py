@@ -316,10 +316,19 @@ async def quote_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
 # ------------------------------------------------------------------ anonymous: /askme, /admirer
 
+ANON_DAILY_SEND, ANON_DAILY_INBOX, ANON_STATE_TTL = 8, 30, 600
+for _k, _v in (("askoff", []), ("inbox", {})):
+    store.data.setdefault(_k, _v)
+
+
 def _anon_ok(sender_id: int, recipient_id: int, text: str) -> str | None:
-    """Return an error string, or None when the message may be sent."""
+    """Return an error string, or None when the message may be sent (and count it)."""
+    if recipient_id == sender_id:
+        return "Khud ko anonymous message nahi bhej sakte 😄"
+    if recipient_id in store.data["askoff"]:
+        return "Ye user abhi anonymous messages nahi le raha."
     if str(sender_id) in store.data["blocked"].get(str(recipient_id), []):
-        return "Is user ne aapko block kiya hua hai."
+        return "Ye message deliver nahi ho sakta."  # deliberately vague: sender must not learn they were blocked
     if len(text) < 2 or len(text) > 300:
         return "Message 2 se 300 akshar ke beech me likho."
     if URL_RE.search(text):
@@ -329,35 +338,98 @@ def _anon_ok(sender_id: int, recipient_id: int, text: str) -> str | None:
     day = store.data["anon"].setdefault(str(sender_id), {})
     if day.get("d") != common.today():
         day.update(d=common.today(), n=0)
-    if day["n"] >= 8:
-        return "Aaj ki anonymous limit (8) poori ho gayi."
+    if day["n"] >= ANON_DAILY_SEND:
+        return f"Aaj ki anonymous limit ({ANON_DAILY_SEND}) poori ho gayi. Kal phir try karo."
+    box = store.data["inbox"].setdefault(str(recipient_id), {})
+    if box.get("d") != common.today():
+        box.update(d=common.today(), n=0)
+    if box["n"] >= ANON_DAILY_INBOX:
+        return "Is user ko aaj bahut messages mil chuke hain. Kal try karo."
     day["n"] += 1
+    box["n"] += 1
     store.touch()
     return None
 
 
-async def _deliver_anon(context, sender_id: int, recipient_id: int, text: str, label: str) -> bool:
+def _refund_anon(sender_id: int, recipient_id: int) -> None:
+    day = store.data["anon"].get(str(sender_id), {})
+    box = store.data["inbox"].get(str(recipient_id), {})
+    for d in (day, box):
+        if d.get("n", 0) > 0:
+            d["n"] -= 1
+    store.touch()
+
+
+def _token_info(token: str) -> dict | None:
+    info = store.data.get("tokens", {}).get(token)
+    if isinstance(info, int):   # tokens written by the first V7 build
+        return {"s": info, "r": 0, "k": "ask", "q": ""}
+    return info
+
+
+async def _deliver_anon(context, sender_id: int, recipient_id: int, text: str, label: str, kind: str = "ask") -> bool:
     token = uuid.uuid4().hex[:8]
-    store.data.setdefault("tokens", {})[token] = sender_id
-    if len(store.data["tokens"]) > 2000:
-        for k in list(store.data["tokens"])[:500]:
-            store.data["tokens"].pop(k, None)
+    tokens = store.data.setdefault("tokens", {})
+    tokens[token] = {"s": sender_id, "r": recipient_id, "k": kind, "q": text[:160]}
+    if len(tokens) > 3000:
+        for k in list(tokens)[:800]:
+            tokens.pop(k, None)
     store.touch()
     try:
         await context.bot.send_message(
             recipient_id, f"{label}\n\n{text}\n\n(Ye anonymous hai — bhejne wale ka naam koi nahi jaanta.)",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🚫 Block this sender", callback_data=f"fn|blk|{token}")]]))
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("↩️ Anonymous jawab do", callback_data=f"fn|rep|{token}"),
+                InlineKeyboardButton("🚫 Block", callback_data=f"fn|blk|{token}")]]))
         return True
     except TelegramError:
+        tokens.pop(token, None)
+        _refund_anon(sender_id, recipient_id)
         return False
 
 
-async def askme_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    user = update.effective_user
+def _usage_ask(context, user) -> str:
     link = common.deep_link(context.bot.username, f"ask_{user.id}")
-    await update.effective_message.reply_text(
-        header("🙈", "ASK ME ANYTHING") + f"\nYe link apni story/status/group me daalo:\n{link}\n\n"
-        "Log bina naam bataye aapse sawal pooch sakenge. Sawal yahin DM me aayenge.")
+    got = store.data["inbox"].get(str(user.id), {})
+    today_n = got.get("n", 0) if got.get("d") == common.today() else 0
+    off = user.id in store.data["askoff"]
+    return (header("🙈", "ASK ME ANYTHING") +
+            f"\n🔗 Aapka link:\n{link}\n\n"
+            "Ise story/status/group me daalo. Log bina naam bataye sawal pooch sakenge — sawal yahin DM me aayenge, "
+            "aur aap 'Anonymous jawab do' dabakar unhe reply bhi kar sakte ho.\n\n"
+            f"📬 Aaj ke sawal: {today_n}\n"
+            f"Status: {'OFF ❌ (/askme on se chalu karo)' if off else 'ON ✅ (/askme off se band karo)'}")
+
+
+async def askme_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user, msg = update.effective_user, update.effective_message
+    if update.effective_chat.type != "private":
+        link = common.deep_link(context.bot.username, f"ask_{user.id}")
+        return await msg.reply_text(f"🙈 {user.first_name} ka Ask-Me link:\n{link}\nBina naam bataye sawal pucho!")
+    arg = (context.args[0].lower() if context.args else "")
+    if arg in ("on", "off"):
+        lst = store.data["askoff"]
+        if arg == "off" and user.id not in lst:
+            lst.append(user.id)
+        elif arg == "on" and user.id in lst:
+            lst.remove(user.id)
+        store.touch()
+    await msg.reply_text(_usage_ask(context, user))
+
+
+async def _find_user_id(who: str) -> int | None:
+    who = who.strip()
+    if who.lstrip("-").isdigit():
+        return int(who)
+    import database
+    wanted = who.lstrip("@").lower()
+    for rec in database.get_all_registered_users(active_only=True):
+        if str(rec.get("username", "")).lower() == wanted:
+            try:
+                return int(rec["user_id"])
+            except (KeyError, TypeError, ValueError):
+                return None
+    return None
 
 
 async def admirer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -366,38 +438,66 @@ async def admirer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         return await msg.reply_text("🤫 Secret admirer sirf mere DM me kaam karta hai (taaki raaz raaz rahe). Mujhe private me /admirer bhejo!")
     args = (context.args or [])
     if len(args) < 2:
-        return await msg.reply_text("💌 Use: /admirer @username aapka pyaara message\n(Wo user mera bot start kar chuka hona chahiye.)")
-    who, text = args[0], " ".join(args[1:])
-    target_id = None
-    if who.lstrip("-").isdigit():
-        target_id = int(who)
-    else:
-        import database
-        for rec in database.get_all_registered_users(active_only=True):
-            if str(rec.get("username", "")).lower() == who.lstrip("@").lower():
-                target_id = int(rec["user_id"])
-                break
-    if not target_id or target_id == user.id:
-        return await msg.reply_text("Ye user mujhe nahi mila (usne bot start nahi kiya hoga) ya aapne khud ko chuna.")
+        return await msg.reply_text(
+            "💌 SECRET ADMIRER\n\nUse: /admirer @username aapka pyaara message\n"
+            "Example: /admirer @rahul Tumhari smile bahut pyaari hai 😊\n\n"
+            "• User ne mera bot start kiya hona chahiye\n• Link/@ allowed nahi, 300 akshar tak\n"
+            "• Wo anonymous jawab de sakta hai, par aapka naam kabhi nahi dikhega")
+    target_id = await _find_user_id(args[0])
+    text = " ".join(args[1:]).strip()
+    if not target_id:
+        return await msg.reply_text("🔍 Ye user mujhe nahi mila. Usne bot /start nahi kiya hoga, ya username galat hai.")
     error = _anon_ok(user.id, target_id, text)
     if error:
         return await msg.reply_text(f"⚠️ {error}")
-    ok = await _deliver_anon(context, user.id, target_id, text, "💌 Kisi secret admirer ne aapke liye ye bheja:")
-    await msg.reply_text("✅ Aapka message anonymous pahunch gaya! 💖" if ok else "❌ Message deliver nahi hua — us user ne bot block kiya hua hai.")
+    ok = await _deliver_anon(context, user.id, target_id, text, "💌 Kisi secret admirer ne aapke liye ye bheja:", "adm")
+    await msg.reply_text("✅ Aapka message anonymous pahunch gaya! 💖" if ok else
+                         "❌ Message deliver nahi hua — shayad us user ne bot block kiya hai. Aapki limit wapas kar di gayi.")
+
+
+def _state_fresh(context, key: str) -> bool:
+    return bool(context.user_data.get(key)) and _time.time() - float(context.user_data.get(key + "_ts", 0)) < ANON_STATE_TTL
 
 
 async def private_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Receives the question after someone opens an /askme link."""
-    target = context.user_data.get("ask_to")
+    """Receives the question (after an /askme link) or an anonymous reply (after pressing the reply button)."""
     msg, user = update.effective_message, update.effective_user
-    if not target or not msg or update.effective_chat.type != "private" or not msg.text:
+    if not msg or update.effective_chat.type != "private" or not msg.text:
         return
-    context.user_data.pop("ask_to", None)
-    error = _anon_ok(user.id, target, msg.text.strip())
-    if error:
-        return await msg.reply_text(f"⚠️ {error}")
-    ok = await _deliver_anon(context, user.id, target, msg.text.strip(), "🙈 Aapke liye ek anonymous sawal aaya hai:")
-    await msg.reply_text("✅ Aapka sawal anonymously bhej diya!" if ok else "❌ Deliver nahi hua.")
+    text = msg.text.strip()
+    if context.user_data.get("rep_tok"):
+        fresh = _state_fresh(context, "rep_tok")
+        token = context.user_data.pop("rep_tok", None)
+        context.user_data.pop("rep_tok_ts", None)
+        info = _token_info(token) if fresh else None
+        if not info:
+            return await msg.reply_text("⌛ Ye jawab ka time khatam ho gaya. Dobara 'Anonymous jawab do' dabao.")
+        if len(text) < 1 or len(text) > 300 or URL_RE.search(text):
+            return await msg.reply_text("⚠️ Jawab 300 akshar tak, bina link/@ ke likho.")
+        if common.on_cooldown(f"anonrep{user.id}", 8):
+            return await msg.reply_text("Thoda ruko ⏳")
+        who = "💌 Aapke secret admirer-wale message ka jawab aaya:" if info.get("k") == "adm" else "💬 Aapke anonymous sawal ka jawab aaya:"
+        quote = f"\n\n❝ {info.get('q', '')[:120]} ❞" if info.get("q") else ""
+        try:
+            await context.bot.send_message(info["s"], f"{who}{quote}\n\n{text}")
+            await msg.reply_text("✅ Aapka jawab anonymously bhej diya gaya!")
+        except TelegramError:
+            await msg.reply_text("❌ Deliver nahi hua — shayad bhejne wale ne bot block kar diya.")
+        return
+    if context.user_data.get("ask_to"):
+        fresh = _state_fresh(context, "ask_to")
+        target = context.user_data.pop("ask_to", None)
+        context.user_data.pop("ask_to_ts", None)
+        if not fresh:
+            return  # stale: treat as an ordinary message (V6 handlers get it)
+        error = _anon_ok(user.id, target, text)
+        if error:
+            return await msg.reply_text(f"⚠️ {error}")
+        ok = await _deliver_anon(context, user.id, target, text, "🙈 Aapke liye ek anonymous sawal aaya hai:", "ask")
+        more = InlineKeyboardMarkup([[InlineKeyboardButton("➕ Ek aur sawal", callback_data=f"fn|more|{target}")]])
+        await msg.reply_text("✅ Aapka sawal anonymously bhej diya!" if ok else
+                             "❌ Deliver nahi hua — us user ne bot block kiya hai ya abhi unavailable hai.",
+                             reply_markup=more if ok else None)
 
 
 # ------------------------------------------------------------------ deep links & callbacks
@@ -421,8 +521,12 @@ async def start_payload(update: Update, context: ContextTypes.DEFAULT_TYPE) -> b
         if target == update.effective_user.id:
             await msg.reply_text("😄 Ye aapka apna link hai! Isse dosto ko bhejo.")
             return True
-        context.user_data["ask_to"] = target
-        await msg.reply_text(f"🙈 {common.name_of(target)} se anonymous sawal pooch rahe ho.\nAb apna sawal type karke bhejo (300 akshar tak):")
+        if target in store.data["askoff"]:
+            await msg.reply_text("🙈 Ye user abhi anonymous sawal nahi le raha.")
+            return True
+        context.user_data["ask_to"], context.user_data["ask_to_ts"] = target, _time.time()
+        await msg.reply_text(f"🙈 {common.name_of(target)} se anonymous sawal pooch rahe ho.\n"
+                             "Ab apna sawal type karke bhejo (300 akshar tak, 10 minute me).")
         return True
     if payload.startswith("try_") or payload == "love":
         await msg.reply_text(
@@ -476,17 +580,31 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             pass
         await query.answer("Shabaash! +20 coins 🎉", show_alert=True)
     elif action == "blk" and len(parts) > 2:
-        sender = store.data.get("tokens", {}).get(parts[2])
-        if sender:
+        info = _token_info(parts[2])
+        if info and (not info.get("r") or info["r"] == user.id):
             lst = store.data["blocked"].setdefault(str(user.id), [])
-            if str(sender) not in lst:
-                lst.append(str(sender))
+            if str(info["s"]) not in lst:
+                lst.append(str(info["s"]))
             store.touch()
-        await query.answer("Sender block ho gaya 🚫", show_alert=True)
+            await query.answer("Sender block ho gaya 🚫", show_alert=True)
+        else:
+            await query.answer("Ye button purana ho gaya.", show_alert=True)
         try:
             await query.edit_message_reply_markup(reply_markup=None)
         except TelegramError:
             pass
+    elif action == "rep" and len(parts) > 2:
+        info = _token_info(parts[2])
+        if not info or (info.get("r") and info["r"] != user.id):
+            return await query.answer("Ye button purana ho gaya.", show_alert=True)
+        context.user_data["rep_tok"], context.user_data["rep_tok_ts"] = parts[2], _time.time()
+        await query.answer()
+        await query.message.reply_text("↩️ Ab apna jawab type karke bhejo (300 akshar tak, 10 minute me). "
+                                       "Aapka jawab anonymously pahunchega.")
+    elif action == "more" and len(parts) > 2 and parts[2].lstrip("-").isdigit():
+        context.user_data["ask_to"], context.user_data["ask_to_ts"] = int(parts[2]), _time.time()
+        await query.answer()
+        await query.message.reply_text("➕ Apna agla sawal type karke bhejo (10 minute me):")
     else:
         await query.answer()
 

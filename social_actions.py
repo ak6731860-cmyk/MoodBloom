@@ -444,8 +444,11 @@ async def action_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             pass
 
     media = await _pick_media(context.bot, action)
-    markup = InlineKeyboardMarkup([[InlineKeyboardButton(
-        f"{spec['emoji']} Mera bhi banao", url=common.deep_link(context.bot.username, f"try_{action}"))]])
+    markup = None
+    uname = getattr(context.bot, "username", None)
+    if uname:  # button needs the bot username for the deep link
+        markup = InlineKeyboardMarkup([[InlineKeyboardButton(
+            f"{spec['emoji']} Mera bhi banao", url=common.deep_link(uname, f"try_{action}"))]])
     try:
         if media and media[0] == "animation":
             try:

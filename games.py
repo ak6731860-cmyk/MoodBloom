@@ -2,7 +2,6 @@
 
 /wordle      Wordle: 6 tries, guess by sending a 5-letter word (group plays together)
 /guessnum    guess a number 1-100 in 7 tries
-/wordchain   word chain: each word must start with the last letter of the previous one
 /endgame     stop the running game in this chat
 Rewards are paid in MoodBloom coins.
 """
@@ -147,55 +146,13 @@ async def _num_guess(update: Update, game: dict, number: int) -> None:
     await msg.reply_text(f"{hint}  (tries left: {game['left']})")
 
 
-# ------------------------------------------------------------------ word chain
-
-async def wordchain_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    msg, chat = update.effective_message, update.effective_chat
-    if _live(chat.id):
-        return await msg.reply_text("🎮 Is chat me ek game pehle se chal raha hai. /endgame se rok sakte ho.")
-    first = random.choice(WORDS)
-    GAMES[chat.id] = {"type": "chain", "last": first, "used": {first}, "scores": {}, "turn_user": None, "t": _time.time(), "players": set()}
-    await msg.reply_text(
-        header("🔗", "WORD CHAIN") + f"\nRule: pichhle shabd ke aakhri letter se naya English shabd shuru karo (3+ letters, repeat nahi).\n"
-        f"Ek hi banda lagatar do baar nahi bol sakta.\n\nShuruat: {first.upper()}  → agla shabd '{first[-1].upper()}' se!\n\n/endgame se khatam karo.")
-
-
-async def _chain_word(update: Update, game: dict, word: str) -> None:
-    user, msg = update.effective_user, update.effective_message
-    if word[0] != game["last"][-1] or word in game["used"] or len(word) < 3 or user.id == game["turn_user"]:
-        return  # ignore normal chatting silently; only react to valid moves
-    game["used"].add(word)
-    game["last"], game["turn_user"], game["t"] = word, user.id, _time.time()
-    game["scores"][user.id] = game["scores"].get(user.id, 0) + 1
-    game["players"].add(user.id)
-    common.remember(user)
-    try:
-        await msg.set_reaction("👍")
-    except Exception:
-        await msg.reply_text(f"✅ Agla letter: {word[-1].upper()}")
-
-
-def _end_summary(game: dict) -> str:
-    if game["type"] == "chain":
-        ranking = sorted(game["scores"].items(), key=lambda kv: kv[1], reverse=True)
-        lines = [header("🏁", "WORD CHAIN KHATAM"), f"Kul shabd: {len(game['used']) - 1}\n"]
-        for i, (uid, n) in enumerate(ranking[:5]):
-            lines.append(f"{['🥇', '🥈', '🥉', '▫️', '▫️'][i]} {common.name_of(uid)} — {n} shabd")
-        return "\n".join(lines)
-    return "🛑 Game band kar diya gaya."
-
-
 async def endgame_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     msg, chat = update.effective_message, update.effective_chat
     game = _live(chat.id)
     if not game:
         return await msg.reply_text("Abhi koi game nahi chal raha.")
     GAMES.pop(chat.id, None)
-    if game["type"] == "chain":
-        for uid, n in game["scores"].items():
-            _coins(uid, min(n * 3, 60), "wordchain")
-        await msg.reply_text(_end_summary(game) + "\n\n🪙 Har shabd ke 3 coins (max 60) mil gaye!")
-    elif game["type"] == "wordle":
+    if game["type"] == "wordle":
         await msg.reply_text(f"🛑 Game band. Sahi word tha: {game['answer'].upper()}")
     else:
         await msg.reply_text(f"🛑 Game band. Number tha {game['answer']}.")
@@ -215,13 +172,10 @@ async def game_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await _wordle_guess(update, context, game, text)
     elif game["type"] == "num" and text.isdigit() and 1 <= int(text) <= 100:
         await _num_guess(update, game, int(text))
-    elif game["type"] == "chain" and text.isalpha() and text.isascii() and " " not in text:
-        await _chain_word(update, game, text)
 
 
 def register_handlers(application: Application) -> None:
     application.add_handler(CommandHandler("wordle", wordle_command))
     application.add_handler(CommandHandler(["guessnum", "guessnumber"], guessnum_command))
-    application.add_handler(CommandHandler("wordchain", wordchain_command))
     application.add_handler(CommandHandler(["endgame", "stopgame"], endgame_command))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, game_text, block=False), group=43)

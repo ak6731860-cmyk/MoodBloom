@@ -42,7 +42,7 @@ QUEST_DEFAULT, CHALLENGE_GOAL = 1000, 25
 
 def chat_cfg(chat_id: int) -> dict:
     return store.data["chats"].setdefault(str(chat_id), {
-        "antispam": False, "links": False, "warn_limit": 3, "warns": {}, "replies": {}, "drops": True,
+        "antispam": False, "links": False, "warn_limit": 3, "warns": {}, "replies": {}, "drops": False,
         "drop_log": {"d": "", "n": 0, "t": 0}, "last_msg": 0,
         "quest": {"goal": QUEST_DEFAULT, "month": "", "count": 0, "people": [], "done": False},
         "challenge": {"week": "", "count": 0, "people": {}, "done": False}})
@@ -330,7 +330,7 @@ async def drop_job(context: ContextTypes.DEFAULT_TYPE) -> None:
         log = cfg["drop_log"]
         if log["d"] != common.today():
             log.update(d=common.today(), n=0)
-        if (not cfg.get("drops", True) or log["n"] >= 3 or now_t - cfg.get("last_msg", 0) > 600
+        if (not cfg.get("drops", False) or log["n"] >= 3 or now_t - cfg.get("last_msg", 0) > 600
                 or now_t - log["t"] < 3 * 3600 or random.random() > 0.3):
             continue
         did = uuid.uuid4().hex[:8]

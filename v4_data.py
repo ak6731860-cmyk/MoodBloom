@@ -482,7 +482,7 @@ def ensure_v4_database():
         data["system"]["created_at"] = _now()
         data["system"]["updated_at"] = _now()
 
-        save_v4_data(data)
+        _save_v4_to_disk(data)
 
         print(
             "✅ MoodBloom 4.0 database created."
@@ -497,7 +497,7 @@ def ensure_v4_database():
 # LOAD DATABASE
 # ============================================================
 
-def load_v4_data():
+def _load_v4_from_disk():
     """
     Load the complete V4 database.
 
@@ -574,7 +574,7 @@ def load_v4_data():
         data["system"]["updated_at"] = _now()
         data["system"]["database_recoveries"] = 1
 
-        save_v4_data(data)
+        _save_v4_to_disk(data)
 
         print(
             "♻️ MoodBloom V4 database recovered."
@@ -587,7 +587,7 @@ def load_v4_data():
 # SAVE DATABASE
 # ============================================================
 
-def save_v4_data(data):
+def _save_v4_to_disk(data):
     """
     Atomically save the complete V4 database.
 
@@ -658,6 +658,52 @@ def save_v4_data(data):
                 pass
 
         return False
+
+
+# ============================================================
+# IN-MEMORY CACHE (disk written by flush(), not on every call)
+# ============================================================
+
+_V4_CACHE = None
+_V4_DIRTY = False
+
+
+def load_v4_data():
+    global _V4_CACHE
+
+    if _V4_CACHE is None:
+        _V4_CACHE = _load_v4_from_disk()
+
+    return _V4_CACHE
+
+
+def save_v4_data(data):
+    global _V4_CACHE, _V4_DIRTY
+
+    _V4_CACHE = data if isinstance(data, dict) else _merge_defaults(data)
+    _V4_DIRTY = True
+
+    return True
+
+
+def flush():
+    global _V4_DIRTY
+
+    if not _V4_DIRTY or _V4_CACHE is None:
+        return False
+
+    if _save_v4_to_disk(_V4_CACHE):
+        _V4_DIRTY = False
+        return True
+
+    return False
+
+
+def reload():
+    global _V4_CACHE, _V4_DIRTY
+
+    _V4_CACHE = None
+    _V4_DIRTY = False
 
 
 # ============================================================

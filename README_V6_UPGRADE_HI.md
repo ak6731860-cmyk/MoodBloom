@@ -125,3 +125,22 @@ Notes:
 - Festival me sirf fixed-date tyohaar built-in hain; Diwali/Holi/Eid jaise ki date har saal /festival add se daalni hogi.
 - /calm koi medical help nahi hai; ye message me likha hai.
 - Abhi bhi pending: SQLite migration, bot ka apna mood, caption contest, treasure hunt, Bloom Town, secret santa, antakshari.
+
+---
+## V7.2 — Safai, speed aur safety
+
+**Hataya / badla:** /persona aur /wordchain hata diye. Command menu chhota (private 22, group 21) — baaki commands type karne par chalte hain, poori list /help me. Gift drops default OFF (/drops on se chalu). Weekly auto report ab opt-in: /weeklyreport on. Apna report kabhi bhi: /weekcard (purana /weekly V6 wala hi hai).
+
+**Load / crash safety:**
+- Main database, V4 database aur groups ab memory me rehte hain aur har 10 second me (aur bot band hote waqt) atomic tarike se disk par likhe jate hain. Pehle har message par poori file likhi jaati thi. Purani file `.bak` me bachti hai; file kharab mile to bot `.bak` se uthata hai aur kharab file `.broken_...` naam se rakh leta hai.
+- 64 updates ek saath process hote hain (pehle ek-ek karke). Telegram connection pool 128.
+- Flood guard: ek user 10 second me 12 se zyada updates bheje to 30 second ke liye ignore (owner exempt).
+- Daily wishes/broadcast ~20 msg/sec ki speed se jate hain aur Telegram "retry after" par ruk kar dobara try karte hain.
+- Backup se pehle data flush hota hai; restore ke baad cache reload hota hai.
+
+**Improved:**
+- /slots: teeno reels dikhte hain, "Phir" aur "Double" buttons, coins animation se pehle settle (crash me bet nahi khoti), ek user ke do spin ek saath nahi chalte.
+- /flip: replay, double aur side badalne ke buttons.
+- /askme: link + aaj ke sawal ka count, /askme off|on, "Anonymous jawab do" button, "Ek aur sawal" button, 10 minute ka time-out, roz ki limit (bhejne 8, paane 30).
+- /admirer: behtar help, anonymous jawab, deliver na hone par limit wapas.
+- /pet: buttons sirf pet ke malik ke liye, daily gift (coins), level-up par +20 coins, stages (Baby/Teen/Adult/Legend), /toppets.

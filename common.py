@@ -58,12 +58,20 @@ class JsonStore:
         self.dirty = False
 
 
+EXTRA_FLUSHERS: list = []   # plain callables (database.flush, v4_data.flush, ...) registered by bot.py
+
+
 def flush_all() -> None:
     for store in _STORES:
         try:
             store.flush()
         except OSError as exc:
             print("Store flush failed:", store.path.name, exc)
+    for fn in EXTRA_FLUSHERS:
+        try:
+            fn()
+        except Exception as exc:
+            print("Flush failed:", getattr(fn, "__module__", "?"), exc)
 
 
 async def _flush_job(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -81,7 +89,7 @@ async def post_shutdown(application: Application) -> None:
 
 def register_flush(application: Application) -> None:
     if application.job_queue is not None:
-        application.job_queue.run_repeating(_flush_job, interval=20, first=20, name="moodbloom_store_flush")
+        application.job_queue.run_repeating(_flush_job, interval=10, first=10, name="moodbloom_store_flush")
 
 
 # ------------------------------------------------------------------ time
@@ -201,3 +209,48 @@ def parse_amount(text: str, default: int | None = None) -> int | None:
 
 def deep_link(bot_username: str, payload: str) -> str:
     return f"https://t.me/{bot_username}?start={payload}"
+
+
+# ------------------------------------------------------------------ load protection
+
+import asyncio as _asyncio
+import time as _time
+
+_locks: dict[int, "_asyncio.Lock"] = {}
+
+
+def user_lock(user_id: int) -> "_asyncio.Lock":
+    """One lock per user: money commands use it so two quick taps can never double-spend."""
+    lock = _locks.get(user_id)
+    if lock is None:
+        if len(_locks) > 5000:
+            for uid in [u for u, l in _locks.items() if not l.locked()][:2500]:
+                _locks.pop(uid, None)
+        lock = _locks[user_id] = _asyncio.Lock()
+    return lock
+
+
+_hits: dict[int, list[float]] = {}
+_muted: dict[int, float] = {}
+FLOOD_LIMIT, FLOOD_WINDOW, FLOOD_MUTE = 12, 10.0, 30.0   # >12 updates in 10 s -> ignored for 30 s
+
+
+def flooding(user_id: int) -> bool:
+    """True when this user is sending updates far faster than a human can (spam/abuse guard)."""
+    t = _time.monotonic()
+    until = _muted.get(user_id)
+    if until:
+        if t < until:
+            return True
+        _muted.pop(user_id, None)
+    hits = [x for x in _hits.get(user_id, ()) if t - x < FLOOD_WINDOW]
+    hits.append(t)
+    _hits[user_id] = hits
+    if len(hits) > FLOOD_LIMIT:
+        _muted[user_id] = t + FLOOD_MUTE
+        _hits.pop(user_id, None)
+        return True
+    if len(_hits) > 20000:  # keep memory bounded
+        for uid in [u for u, h in _hits.items() if not h or t - h[-1] > FLOOD_WINDOW][:10000]:
+            _hits.pop(uid, None)
+    return False

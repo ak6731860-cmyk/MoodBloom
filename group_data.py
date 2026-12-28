@@ -30,28 +30,74 @@ def ensure_group_database():
             json.dump({}, file, indent=4, ensure_ascii=False)
 
 
+_CACHE = None
+_DIRTY = False
+
+
 def load_groups():
+    global _CACHE
+
+    if _CACHE is not None:
+        return _CACHE
+
     ensure_group_database()
+    data = None
 
-    try:
-        with open(GROUP_DATA_PATH, "r", encoding="utf-8") as file:
-            data = json.load(file)
-            if isinstance(data, dict):
-                return data
-    except (json.JSONDecodeError, OSError):
-        pass
+    for candidate in (GROUP_DATA_PATH, GROUP_DATA_PATH.with_suffix(".bak")):
+        try:
+            with open(candidate, "r", encoding="utf-8") as file:
+                loaded = json.load(file)
+            if isinstance(loaded, dict):
+                data = loaded
+                break
+        except (json.JSONDecodeError, OSError):
+            pass
+        if candidate == GROUP_DATA_PATH and GROUP_DATA_PATH.exists():
+            try:
+                GROUP_DATA_PATH.replace(GROUP_DATA_PATH.with_name(
+                    GROUP_DATA_PATH.name + datetime.now().strftime(".broken_%Y%m%d_%H%M%S")))
+            except OSError:
+                pass
 
-    return {}
+    _CACHE = data if data is not None else {}
+    return _CACHE
 
 
 def save_groups(groups):
-    ensure_group_database()
-    temp_path = GROUP_DATA_PATH.with_suffix(".tmp")
+    global _CACHE, _DIRTY
 
-    with open(temp_path, "w", encoding="utf-8") as file:
-        json.dump(groups, file, indent=4, ensure_ascii=False)
+    _CACHE = groups
+    _DIRTY = True
 
-    temp_path.replace(GROUP_DATA_PATH)
+
+def flush():
+    global _DIRTY
+
+    if not _DIRTY or _CACHE is None:
+        return False
+
+    try:
+        ensure_group_database()
+        temp_path = GROUP_DATA_PATH.with_suffix(".tmp")
+        temp_path.write_text(json.dumps(_CACHE, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        if GROUP_DATA_PATH.exists():
+            try:
+                GROUP_DATA_PATH.replace(GROUP_DATA_PATH.with_suffix(".bak"))
+            except OSError:
+                pass
+        temp_path.replace(GROUP_DATA_PATH)
+        _DIRTY = False
+        return True
+    except (OSError, TypeError, ValueError) as error:
+        print("⚠️ Group database flush failed (will retry):", error)
+        return False
+
+
+def reload():
+    global _CACHE, _DIRTY
+
+    _CACHE = None
+    _DIRTY = False
 
 
 # ============================================================

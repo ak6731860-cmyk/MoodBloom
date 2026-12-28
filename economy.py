@@ -281,36 +281,119 @@ async def spin_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     await spin_action(update, context)
 
 
+REELS = ["🍫", "🍇", "🍋", "7️⃣"]   # Telegram slot dice: 2 bits per reel -> BAR, grapes, lemon, seven
+BROKE_HINT = "\n💡 Coins kam hain? /checkin aur /spin roz free hain!"
+
+
+def _reels(value: int) -> list[str]:
+    v = max(0, min(63, int(value) - 1))
+    return [REELS[v & 3], REELS[(v >> 2) & 3], REELS[(v >> 4) & 3]]
+
+
+def _gamble_markup(kind: str, bet: int, pick: str = "") -> InlineKeyboardMarkup:
+    again = f"ec|{kind}|{bet}|{pick}" if pick else f"ec|{kind}|{bet}"
+    row = [(f"🔁 Phir {bet}", again)]
+    if bet * 2 <= MAX_BET:
+        row.append((f"⏫ Double {bet * 2}", f"ec|{kind}|{bet * 2}|{pick}" if pick else f"ec|{kind}|{bet * 2}"))
+    rows = [row]
+    if kind == "fl":
+        other = "tails" if pick == "heads" else "heads"
+        rows.append([(f"🔄 {other.title()} chuno", f"ec|fl|{bet}|{other}")])
+    return _kb(rows)
+
+
+def _valid_bet(bet) -> bool:
+    return isinstance(bet, int) and 10 <= bet <= MAX_BET
+
+
+async def _play_flip(context: ContextTypes.DEFAULT_TYPE, chat_id: int, user, bet: int, pick: str,
+                     reply_to: int | None = None) -> None:
+    w = wallet(user.id)
+    if not spend(user.id, bet):
+        await context.bot.send_message(chat_id, f"❌ Itne coins nahi hain. Balance: {w['coins']:,}{BROKE_HINT}",
+                                       reply_to_message_id=reply_to, allow_sending_without_reply=True)
+        return
+    result = random.choice(["heads", "tails"])
+    won = result == pick and random.random() < 0.96  # small house edge
+    et = EntityText().add("🪙 ").mention(user).add(f" ne {bet} coins par {pick} chuna...\n\n")
+    if won:
+        add_coins(user.id, bet * 2, "flip")
+        w["wins"] = w.get("wins", 0) + 1
+        et.add(f"✅ {result.upper()}! Aap jeet gaye: +{bet} coins 🎉")
+    else:
+        shown = result if result != pick else ("tails" if pick == "heads" else "heads")
+        et.add(f"❌ {shown.upper()}. Haar gaye: -{bet} coins 😅")
+    et.add(f"\n👛 Balance: {w['coins']:,}")
+    if w["coins"] < 10:
+        et.add(BROKE_HINT)
+    store.touch()
+    await context.bot.send_message(chat_id, et.text, entities=et.entities, reply_markup=_gamble_markup("fl", bet, pick),
+                                   reply_to_message_id=reply_to, allow_sending_without_reply=True)
+
+
 async def flip_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user, msg = update.effective_user, update.effective_message
     if not user or not msg:
         return
     common.remember(user)
-    if common.on_cooldown(f"flip{user.id}", 4):
+    if common.on_cooldown(f"flip{user.id}", 3):
         return
     args = [a.lower() for a in (context.args or [])]
     bet = common.parse_amount(args[0]) if args else None
-    if not bet or bet < 10 or bet > MAX_BET:
+    if not _valid_bet(bet):
         await msg.reply_text(f"🪙 Use: /flip <bet> [heads|tails]\nBet 10 se {MAX_BET} coins ke beech. Example: /flip 50 heads")
         return
     pick = "tails" if len(args) > 1 and args[1] in ("t", "tail", "tails") else "heads"
-    if not spend(user.id, bet):
-        await msg.reply_text(f"❌ Itne coins nahi hain. Balance: {wallet(user.id)['coins']:,}")
-        return
-    result = random.choices(["heads", "tails"], weights=[50, 50])[0]
-    won = result == pick and random.random() < 0.96  # small house edge
-    et = EntityText().add("🪙 ").mention(user).add(f" ne {bet} coins par {pick} chuna...\n\n")
-    if won:
-        add_coins(user.id, int(bet * 2), "flip")
-        wallet(user.id)["wins"] = wallet(user.id).get("wins", 0) + 1
-        et.add(f"✅ {result.upper()}! Aap jeet gaye: +{bet} coins 🎉")
-    else:
-        shown = result if result != pick else ("tails" if pick == "heads" else "heads")
-        et.add(f"❌ {shown.upper()}. Haar gaye: -{bet} coins 😅")
-    et.add(f"\n👛 Balance: {wallet(user.id)['coins']:,}")
-    store.touch()
-    await msg.reply_text(et.text, entities=et.entities)
+    async with common.user_lock(user.id):
+        await _play_flip(context, msg.chat_id, user, bet, pick, msg.message_id)
     await _announce_badges(update, context, user)
+
+
+async def _play_slots(context: ContextTypes.DEFAULT_TYPE, chat_id: int, user, bet: int,
+                      reply_to: int | None = None) -> bool:
+    """One spin. Coins are settled BEFORE the animation delay, so a crash can never eat a bet."""
+    lock = common.user_lock(user.id)
+    if lock.locked():
+        return False  # previous spin still animating
+    async with lock:
+        w = wallet(user.id)
+        if not spend(user.id, bet):
+            await context.bot.send_message(chat_id, f"❌ Itne coins nahi hain. Balance: {w['coins']:,}{BROKE_HINT}",
+                                           reply_to_message_id=reply_to, allow_sending_without_reply=True)
+            return True
+        try:
+            dice = await context.bot.send_dice(chat_id, emoji="🎰", reply_to_message_id=reply_to,
+                                               allow_sending_without_reply=True)
+            value = dice.dice.value
+        except Exception:
+            add_coins(user.id, bet, "refund")
+            await context.bot.send_message(chat_id, "🎰 Slot machine abhi available nahi hai, coins wapas kar diye.")
+            return True
+        mult, label = SLOT_WINS.get(value, (0, ""))
+        if mult:
+            add_coins(user.id, bet * mult, "slots")
+            w["wins"] = w.get("wins", 0) + 1
+            if mult >= 30:
+                w["jackpots"] = w.get("jackpots", 0) + 1
+        store.touch()
+        reels = _reels(value)
+        et = EntityText().add("🎰 ").mention(user).add(f"\n{' | '.join(reels)}\n")
+        if mult:
+            et.add(f"{label}\n🎉 {mult}x! +{bet * (mult - 1)} coins")
+        elif reels.count("7️⃣") == 2:
+            et.add(f"Bas ek 7 se chuk gaye! 😮 -{bet} coins")
+        else:
+            et.add(f"Kismat saath nahi di. -{bet} coins 😅")
+        et.add(f"\n👛 Balance: {w['coins']:,}")
+        if w["coins"] < 10:
+            et.add(BROKE_HINT)
+        await asyncio.sleep(2.6)  # let the animation finish before revealing the result
+        try:
+            await context.bot.send_message(chat_id, et.text, entities=et.entities,
+                                           reply_markup=_gamble_markup("sl", bet))
+        except Exception as exc:
+            print("slots result send failed:", exc)
+    return True
 
 
 async def slots_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -318,38 +401,14 @@ async def slots_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if not user or not msg:
         return
     common.remember(user)
-    if common.on_cooldown(f"slots{user.id}", 6):
+    if common.on_cooldown(f"slots{user.id}", 4):
         return
     bet = common.parse_amount((context.args or [""])[0]) if context.args else None
-    if not bet or bet < 10 or bet > MAX_BET:
-        await msg.reply_text(f"🎰 Use: /slots <bet>\nBet 10 se {MAX_BET} coins. Jackpot 777 = 30x!")
+    if not _valid_bet(bet):
+        await msg.reply_text(f"🎰 Use: /slots <bet>\nBet 10 se {MAX_BET} coins. Jackpot 777 = 30x!\n"
+                             "Teen same symbol = 10x. Example: /slots 50")
         return
-    if not spend(user.id, bet):
-        await msg.reply_text(f"❌ Itne coins nahi hain. Balance: {wallet(user.id)['coins']:,}")
-        return
-    try:
-        dice = await context.bot.send_dice(msg.chat_id, emoji="🎰", reply_to_message_id=msg.message_id,
-                                           allow_sending_without_reply=True)
-        value = dice.dice.value
-    except TelegramError:
-        add_coins(user.id, bet, "refund")
-        await msg.reply_text("🎰 Slot machine abhi available nahi hai, coins wapas kar diye.")
-        return
-    await asyncio.sleep(2.6)  # let the animation finish before revealing the result
-    mult, label = SLOT_WINS.get(value, (0, ""))
-    et = EntityText().add("🎰 ").mention(user)
-    if mult:
-        add_coins(user.id, bet * mult, "slots")
-        w = wallet(user.id)
-        w["wins"] = w.get("wins", 0) + 1
-        if mult >= 30:
-            w["jackpots"] = w.get("jackpots", 0) + 1
-        et.add(f"\n{label}\n🎉 {mult}x! +{bet * (mult - 1)} coins")
-    else:
-        et.add(f"\nKismat saath nahi di. -{bet} coins 😅")
-    et.add(f"\n👛 Balance: {wallet(user.id)['coins']:,}")
-    store.touch()
-    await context.bot.send_message(msg.chat_id, et.text, entities=et.entities)
+    await _play_slots(context, msg.chat_id, user, bet, msg.message_id)
     await _announce_badges(update, context, user)
 
 
@@ -473,6 +532,21 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if action == "spin":
         await query.answer()
         return await spin_action(update, context)
+    if action in ("sl", "fl"):
+        bet = int(arg) if arg.isdigit() else 0
+        if not _valid_bet(bet):
+            return await query.answer("Ye bet valid nahi hai.", show_alert=True)
+        if common.on_cooldown(f"{action}{user.id}", 3):
+            return await query.answer("Thoda ruko ⏳")
+        chat_id = query.message.chat_id if query.message else user.id
+        await query.answer()
+        if action == "sl":
+            await _play_slots(context, chat_id, user, bet)
+        else:
+            pick = parts[3] if len(parts) > 3 and parts[3] in ("heads", "tails") else "heads"
+            async with common.user_lock(user.id):
+                await _play_flip(context, chat_id, user, bet, pick)
+        return await _announce_badges(update, context, user)
     if action == "buy" and arg in SHOP:
         item, w = SHOP[arg], wallet(user.id)
         if not item.get("consumable") and w["inv"].get(arg):

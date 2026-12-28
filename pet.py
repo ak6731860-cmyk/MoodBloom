@@ -5,6 +5,7 @@ A neglected pet only gets sad — it never dies.
 """
 from __future__ import annotations
 
+import random
 import time as _time
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -65,28 +66,35 @@ def _mood(p: dict) -> tuple[str, str]:
     return "🙂", "Theek-thaak"
 
 
+def _stage(level: int) -> str:
+    return "🥚 Baby" if level < 3 else "🌱 Teen" if level < 6 else "💪 Adult" if level < 10 else "👑 Legend"
+
+
 def _text(uid) -> str:
     p = get(uid)
     emoji = KINDS[p["kind"]]
     face, status = _mood(p)
     level = 1 + p["xp"] // 50
-    return (f"{header(emoji, p['name'].upper())}\n{face} {status}\n⭐ Level {level}  (XP {p['xp'] % 50}/50)\n\n"
+    gift_ready = p.get("gift_day") != common.today()
+    return (f"{header(emoji, p['name'].upper())}\n{face} {status}\n⭐ Level {level} • {_stage(level)}  (XP {p['xp'] % 50}/50)\n"
+            f"🎁 Daily gift: {'taiyaar! 🎉' if gift_ready else 'le liya ✅'}\n\n"
             f"🍖 Pet: {common.bar(p['hunger'], 100)} {p['hunger']}%\n"
             f"💖 Khushi: {common.bar(p['happy'], 100)} {p['happy']}%\n"
             f"⚡ Energy: {common.bar(p['energy'], 100)} {p['energy']}%\n\n"
             f"Rename: /petname <naam>")
 
 
-def _markup(uid=None) -> InlineKeyboardMarkup:
+def _markup(uid) -> InlineKeyboardMarkup:
+    b = lambda t, a: InlineKeyboardButton(t, callback_data=f"pt|{a}|{uid}")  # noqa: E731  (buttons belong to this owner)
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("🍖 Feed", callback_data="pt|feed"), InlineKeyboardButton("🎾 Play", callback_data="pt|play")],
-        [InlineKeyboardButton("😴 Sleep", callback_data="pt|sleep"), InlineKeyboardButton("🦴 Treat (bag)", callback_data="pt|treat")],
-        [InlineKeyboardButton("🔄 Refresh", callback_data="pt|show")]])
+        [b("🍖 Feed", "feed"), b("🎾 Play", "play")],
+        [b("😴 Sleep", "sleep"), b("🦴 Treat (bag)", "treat")],
+        [b("🎁 Daily gift", "gift"), b("🔄 Refresh", "show")]])
 
 
-def _adopt_markup() -> InlineKeyboardMarkup:
+def _adopt_markup(uid) -> InlineKeyboardMarkup:
     items = list(KINDS.items())
-    rows = [[InlineKeyboardButton(f"{e} {k.title()}", callback_data=f"pt|adopt|{k}") for k, e in items[i:i + 3]] for i in range(0, 6, 3)]
+    rows = [[InlineKeyboardButton(f"{e} {k.title()}", callback_data=f"pt|adopt|{uid}|{k}") for k, e in items[i:i + 3]] for i in range(0, 6, 3)]
     return InlineKeyboardMarkup(rows)
 
 
@@ -97,8 +105,8 @@ async def pet_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     common.remember(user)
     if not get(user.id):
         return await msg.reply_text(header("🐾", "ADOPT A PET") + "\nApna pet chuno! Use khilao, khelo aur roz /checkin karke khush rakho.",
-                                    reply_markup=_adopt_markup())
-    await msg.reply_text(_text(user.id), reply_markup=_markup())
+                                    reply_markup=_adopt_markup(user.id))
+    await msg.reply_text(_text(user.id), reply_markup=_markup(user.id))
 
 
 async def petname_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -113,19 +121,45 @@ async def petname_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     await update.effective_message.reply_text(f"✅ Aapke pet ka naam ab {name} hai!")
 
 
+PLAY_LINES = ["Pet ne gend pakad li! 🎾", "Pet ne ek mast trick dikhayi! ✨", "Pet khushi se uchhal pada! 🤸", "Aap dono ne bahut maze kiye! 😄"]
+FEED_LINES = ["Yummy! 🍖", "Pet ne chat-pat khatam kar diya! 😋", "Pet ne dum hilaya! 🥰"]
+
+
+def _level(p: dict) -> int:
+    return 1 + int(p["xp"]) // 50
+
+
+def _gain(uid, p: dict, xp: int) -> str:
+    """Add XP; returns a level-up line (with a coin reward) when a new level is reached."""
+    before = _level(p)
+    p["xp"] += xp
+    after = _level(p)
+    if after > before:
+        try:
+            import economy
+            economy.add_coins(uid, 20, "pet_level")
+        except Exception:
+            pass
+        return f"\n\n🎉 LEVEL UP! Level {after} • {_stage(after)} (+20 coins 🪙)"
+    return ""
+
+
 async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query, user = update.callback_query, update.effective_user
     parts = (query.data or "").split("|")
     action = parts[1] if len(parts) > 1 else "show"
-    if action == "adopt" and len(parts) > 2 and parts[2] in KINDS:
+    owner = int(parts[2]) if len(parts) > 2 and parts[2].lstrip("-").isdigit() else None
+    if owner is not None and owner != user.id:
+        return await query.answer("Ye kisi aur ka pet hai 🐾 Apna adopt karne ke liye /pet likho.", show_alert=True)
+    if action == "adopt" and len(parts) > 3 and parts[3] in KINDS:
         if get(user.id):
             return await query.answer("Aapka pet pehle se hai!", show_alert=True)
-        kind = parts[2]
+        kind = parts[3]
         store.data["pets"][str(user.id)] = {"kind": kind, "name": kind.title(), "hunger": 80, "happy": 80, "energy": 80,
                                              "xp": 0, "t": _time.time(), "cd": {}}
         store.touch()
         await query.answer("Congratulations! 🎉")
-        return await query.edit_message_text(_text(user.id), reply_markup=_markup())
+        return await query.edit_message_text(_text(user.id), reply_markup=_markup(user.id))
     p = get(user.id)
     if not p:
         return await query.answer("Pehle /pet se adopt karo.", show_alert=True)
@@ -135,8 +169,8 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             mins = int((FEED_CD - (now_t - cd["feed"])) // 60) + 1
             return await query.answer(f"Abhi pet ka pet bhara hai. {mins} min baad.", show_alert=True)
         cd["feed"] = now_t
-        p["hunger"], p["happy"], p["xp"] = _clamp(p["hunger"] + 35), _clamp(p["happy"] + 5), p["xp"] + 3
-        note = "Yummy! 🍖"
+        p["hunger"], p["happy"] = _clamp(p["hunger"] + 35), _clamp(p["happy"] + 5)
+        note = random.choice(FEED_LINES) + _gain(user.id, p, 3)
     elif action == "treat":
         import economy
         w = economy.wallet(user.id)
@@ -144,36 +178,62 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             return await query.answer("Bag me treat nahi hai. /shop se lo (30 coins).", show_alert=True)
         w["inv"]["treat"] -= 1
         economy.store.touch()
-        p["hunger"], p["happy"], p["xp"] = _clamp(p["hunger"] + 50), _clamp(p["happy"] + 20), p["xp"] + 8
-        note = "Special treat! 🦴"
+        p["hunger"], p["happy"] = _clamp(p["hunger"] + 50), _clamp(p["happy"] + 20)
+        note = "Special treat! 🦴" + _gain(user.id, p, 8)
     elif action == "play":
         if p["energy"] < 20:
             return await query.answer("Pet thaka hai, pehle sulao 😴", show_alert=True)
         if now_t - cd.get("play", 0) < PLAY_CD:
-            return await query.answer("Thodi der baad khelna 🎾", show_alert=True)
+            mins = int((PLAY_CD - (now_t - cd["play"])) // 60) + 1
+            return await query.answer(f"Pet ko thoda aaram do. {mins} min baad khelna 🎾", show_alert=True)
         cd["play"] = now_t
-        p["energy"], p["happy"], p["xp"] = _clamp(p["energy"] - 20), _clamp(p["happy"] + 25), p["xp"] + 6
-        note = "Maza aaya! 🎾"
+        p["energy"], p["happy"] = _clamp(p["energy"] - 20), _clamp(p["happy"] + 25)
+        note = random.choice(PLAY_LINES) + _gain(user.id, p, 6)
     elif action == "sleep":
         if now_t - cd.get("sleep", 0) < SLEEP_CD:
             return await query.answer("Abhi neend nahi aa rahi 😄", show_alert=True)
         cd["sleep"] = now_t
         p["energy"] = _clamp(p["energy"] + 55)
         note = "Zzz... fresh! 😴"
+    elif action == "gift":
+        if p.get("gift_day") == common.today():
+            return await query.answer("Aaj ka gift pehle hi le liya. Kal phir aana 🎁", show_alert=True)
+        if p["happy"] < 50:
+            return await query.answer("Pet udaas hai, gift tab milega jab wo khush ho. Thoda khelo 🎾", show_alert=True)
+        coins = random.randint(10, 30) + 2 * _level(p)
+        p["gift_day"] = common.today()
+        try:
+            import economy
+            economy.add_coins(user.id, coins, "pet_gift")
+        except Exception:
+            coins = 0
+        note = f"🎁 {p['name']} aapke liye {coins} coins dhoondh laya! 🪙"
     store.touch()
-    await query.answer(note or "Refreshed")
+    await query.answer("Done ✅" if note else "Refreshed")
     try:
-        await query.edit_message_text(_text(user.id) + (f"\n\n{note}" if note else ""), reply_markup=_markup())
+        await query.edit_message_text(_text(user.id) + (f"\n\n{note}" if note else ""), reply_markup=_markup(user.id))
     except TelegramError:
         pass
-    try:
-        import badges
-        await badges.announce_new(context, update.effective_chat.id, user)
-    except Exception:
-        pass
+    if note:
+        try:
+            import badges
+            await badges.announce_new(context, update.effective_chat.id, user)
+        except Exception:
+            pass
+
+
+async def toppets_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    ranked = sorted(store.data["pets"].items(), key=lambda kv: kv[1].get("xp", 0), reverse=True)[:10]
+    if not ranked:
+        return await update.effective_message.reply_text("🐾 Abhi kisi ne pet adopt nahi kiya. /pet se shuru karo!")
+    lines = [header("🏆", "TOP PETS"), ""]
+    for i, (uid, p) in enumerate(ranked, 1):
+        lines.append(f"{i}. {KINDS.get(p['kind'], '🐾')} {p['name']} ({common.name_of(uid)}) — Level {_level(p)}")
+    await update.effective_message.reply_text("\n".join(lines))
 
 
 def register_handlers(application: Application) -> None:
     application.add_handler(CommandHandler("pet", pet_command))
     application.add_handler(CommandHandler("petname", petname_command))
+    application.add_handler(CommandHandler("toppets", toppets_command))
     application.add_handler(CallbackQueryHandler(callback, pattern=r"^pt\|"))
