@@ -144,3 +144,11 @@ Notes:
 - /askme: link + aaj ke sawal ka count, /askme off|on, "Anonymous jawab do" button, "Ek aur sawal" button, 10 minute ka time-out, roz ki limit (bhejne 8, paane 30).
 - /admirer: behtar help, anonymous jawab, deliver na hone par limit wapas.
 - /pet: buttons sirf pet ke malik ke liye, daily gift (coins), level-up par +20 coins, stages (Baby/Teen/Adult/Legend), /toppets.
+
+---
+## V8 — Mystery Club v2, /usage, Garden cleanup
+
+- **Mystery Club naya:** 11 detective "case files" (case_files.py): kahani, 4 suspects (har ek ka bayan), 5 clues. Pehle 2 clues dikhte hain, baaki button se khulte hain (clue 4 = 10 coins, clue 5 = 20 coins). Kam clues me solve = zyada points. Private me 2 ilzaam, group me har banda 1 ilzaam — pehle sahi pakadne wale ko inaam. Galat ilzaam wala suspect sabke liye ❌ ho jata hai. Daily case (roz 8 PM) par +20 coins bonus aur streak. Ranks: Rookie → Sherlock. Naya case jodna ho to case_files.py me ek entry copy karo (4 suspects, 5 clues, test_mystery_engine.py structure check karta hai).
+- **/usage (sirf owner):** /usage ya /usage 30 — top commands, kaunse menu commands kabhi nahi chale, top buttons, active users.
+- **Garden hata diya.** Shop title "Garden King" ka naam ab "Bloom King".
+- Purana garden data file: data/group_world.json — ye bekaar hai, haath se delete kar sakte ho. Purani mystery progress: data/mystery_progress.json — ye bhi ab use nahi hoti.

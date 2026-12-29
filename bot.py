@@ -61,6 +61,7 @@ import economy
 import couples
 import badges
 import fun_pack
+import usage_stats
 import wellness
 import extras2
 import games
@@ -69,7 +70,6 @@ import pet
 import menu_v7
 import welcome_engine
 import group_extras
-import garden
 
 # ============================================================
 # SETTINGS
@@ -3861,7 +3861,6 @@ async def help_command(
         "🏠 */menu* — Open dashboard\n"
         "🪪 */character* — Your Character ID card\n"
         "🕵️ */mystery* — Mystery Club\n"
-        "🌱 */garden* — Bloom Garden\n"
         "⏰ */reminders* — Reminder Studio (send reminders to people too)\n"
         "⚡ */remindme* — Quick reminder, e.g. 18:30 | text\n"
         "🔔 */dailymsgs* — Daily messages ON/OFF (*/dailyoff*, */dailyon*)\n"
@@ -7122,7 +7121,14 @@ async def handle_group_text(
 
 # Short, curated menus (full list is in /help). Edit them in menu_v7.py.
 PRIVATE_COMMANDS = menu_v7.PRIVATE_MENU
-GROUP_COMMANDS = menu_v7.GROUP_MENU
+# Groups get the FULL list (people discover features from the "/" menu there).
+GROUP_COMMANDS = (
+    menu_v7.GROUP_BASE
+    + social_actions.command_menu()
+    + menu_v7.GROUP_EXTRA
+    + menu_v7.GROUP_ADMIN
+    + menu_v7.GROUP_TAIL
+)
 
 
 def _cmds(pairs):
@@ -7147,7 +7153,7 @@ async def register_bot_commands(bot):
     for owner_id in config.OWNER_IDS:
         try:
             await bot.set_my_commands(
-                _cmds(owner_tools.OWNER_COMMANDS + [x for x in PRIVATE_COMMANDS if x[0] != "myid"]),
+                _cmds(owner_tools.OWNER_COMMANDS + [("usage", "Command usage stats")] + [x for x in PRIVATE_COMMANDS if x[0] != "myid"]),
                 scope=BotCommandScopeChat(chat_id=owner_id),
             )
         except Exception as error:
@@ -7483,6 +7489,7 @@ def main():
     badges.register_handlers(application)
     fun_pack.register_handlers(application)
     wellness.register_handlers(application)
+    usage_stats.register_handlers(application)
     extras2.register_handlers(application)
     games.register_handlers(application)
     group_tools.register_handlers(application)
@@ -7490,7 +7497,6 @@ def main():
     common.register_flush(application)
     welcome_engine.register_welcome_handlers(application)
     group_extras.register_group_extras(application)
-    garden.register_handlers(application)
     bloom_engine.register_bloom_handlers(application)
     mystery_engine.register_mystery_handlers(application)
     reward_engine.register_reward_handlers(application)

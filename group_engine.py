@@ -309,7 +309,6 @@ def group_menu_keyboard() -> InlineKeyboardMarkup:
             ],
             [
                 btn("🕵️ Mystery", "mb_mystery|hub"),
-                btn("🌱 Garden", "garden|home"),
             ],
             [
                 btn("🎲 Fun", f"{GROUP_CALLBACK_PREFIX}fun"),

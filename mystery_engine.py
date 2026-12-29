@@ -1,601 +1,426 @@
-"""MoodBloom Mystery Club — polished V6 engine.
+"""MoodBloom Mystery Club v2 — "Case Files".
 
-* Hub with detective rank, solved count, points and streak.
-* 87 cases split into Easy / Medium / Hard.
-* Full answer text is shown in the message; buttons are clean A/B/C letters.
-* Two tries per case + one hint (removes a wrong option).
-* Points / XP are awarded once per case (no farming); leaderboard of top detectives.
-* Group mode: anyone can answer, wrong tries are private toasts, first correct answer wins.
+Real detective-style cases (see case_files.py): a story, 4 suspects with statements, and clues that
+open up step by step. Accuse the culprit; wrong accusations clear a suspect for everybody.
 
-Callback compatibility (the daily scheduler uses `mb_mystery|open|<index>`):
-    mb_mystery|start|new|hub|top|noop
-    mb_mystery|diff|<easy|medium|hard>
-    mb_mystery|menu|<page>        mb_mystery|open|<index>
-    mb_mystery|ans|<index>|<original option>
-    mb_mystery|hint|<index>       mb_mystery|giveup|<index>
-    mb_mystery|answer|<index>|<pos>   (legacy buttons from old messages)
+Private chat : you have 2 accusations per case.
+Group chat   : everyone has 1 accusation per case; the FIRST correct detective wins the reward.
+
+Public API used elsewhere: MYSTERIES, mystery_command, handle_mystery_callback, register_mystery_handlers,
+daily_index(), daily_teaser().
 """
 from __future__ import annotations
 
-import json
-import random
-from datetime import date
-from pathlib import Path
-from threading import RLock
-from typing import Any
+import time as _time
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.error import BadRequest
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.error import TelegramError
+from telegram.ext import ContextTypes
 
-from mystery_data import MYSTERIES
+import common
+from case_files import CASES, LEVELS
+from common import JsonStore
 
-MYSTERIES_PER_PAGE = 8
-MAX_TRIES = 2
-PROGRESS_FILE = Path(__file__).resolve().parent / "data" / "mystery_progress.json"
-_LOCK = RLock()
+store = JsonStore("mystery2.json")
+for _k, _v in (("users", {}), ("live", {}), ("daily", {})):
+    store.data.setdefault(_k, _v)
 
-LETTERS = ["Ⓐ", "Ⓑ", "Ⓒ", "Ⓓ", "Ⓔ"]
-NUMBERS = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣"]
-DIFFICULTY = {
-    "easy": ("🟢", "Easy", 3),
-    "medium": ("🟡", "Medium", 5),
-    "hard": ("🔴", "Hard", 8),
-}
-RANKS = [
-    (0, "🔍 Rookie"),
-    (3, "🕵️ Junior Detective"),
-    (8, "🧠 Sharp Investigator"),
-    (15, "🎩 Senior Detective"),
-    (30, "👑 Master Detective"),
-    (60, "🌟 Legendary Sleuth"),
-]
+MYSTERIES = [{"title": c["title"], "clues": c["clues"][:2]} for c in CASES]   # kept for older callers
 HEAD = "━━━━━━━━━━━━━━━━━━━━"
+NUM = ["1️⃣", "2️⃣", "3️⃣", "4️⃣"]
+START_CLUES = 2
+CLUE_COST = {3: 0, 4: 10, 5: 20}          # coins charged to whoever opens clue N
+MAX_TRIES_PRIVATE, MAX_TRIES_GROUP = 2, 1
+PER_PAGE = 6
+RANKS = [(0, "🔍 Rookie"), (60, "🕵️ Constable"), (200, "🧠 Inspector"), (450, "🎩 Detective"),
+         (900, "👑 Chief Inspector"), (1800, "🌟 Sherlock")]
 
 
-# ============================================================
-# BACKWARD-COMPATIBLE HELPERS (kept for old callers / tests)
-# ============================================================
+# ------------------------------------------------------------------ progress
 
-def mask_answer_text(text):
-    clean = str(text).strip()
-    if not clean:
-        return "••••••"
-    if len(clean) <= 12:
-        return clean[:1] + "..."
-    if len(clean) <= 18:
-        return clean[: max(2, min(8, len(clean) // 2))] + "..."
-    return clean[:18] + "..."
+def _u(uid: int, name: str | None = None) -> dict:
+    rec = store.data["users"].setdefault(str(uid), {"name": name or "Detective", "points": 0, "solved": [],
+                                                     "streak": 0, "last_daily": "", "best_streak": 0})
+    if name:
+        rec["name"] = name
+    return rec
 
 
-def build_mystery_choices(answers):
-    choices = []
-    for entry in answers:
-        if isinstance(entry, dict):
-            label, correct = entry.get("label"), entry.get("correct", False)
-        else:
-            label, correct = entry
-        choices.append({"full": label, "display": mask_answer_text(label), "correct": bool(correct)})
-    return choices
+def rank_for(points: int) -> str:
+    return [label for need, label in RANKS if points >= need][-1]
 
 
-# ============================================================
-# CASE HELPERS
-# ============================================================
-
-def case_difficulty(index: int) -> str:
-    case = MYSTERIES[index]
-    level = str(case.get("difficulty") or "").lower()
-    if level in DIFFICULTY:
-        return level
-    return "medium" if len(case.get("clues", [])) >= 4 else "easy"
+def next_rank(points: int) -> str:
+    for need, label in RANKS:
+        if points < need:
+            return f"{label} ke liye {need - points} points aur"
+    return "Aap sabse upar ho 👑"
 
 
-def difficulty_counts() -> dict[str, int]:
-    counts = {key: 0 for key in DIFFICULTY}
-    for index in range(len(MYSTERIES)):
-        counts[case_difficulty(index)] += 1
-    return counts
+def daily_index() -> int:
+    return (common.now().date().toordinal() - 1) % len(CASES)
 
 
-def correct_index(index: int) -> int:
-    for position, (_, is_correct) in enumerate(MYSTERIES[index]["answers"]):
-        if is_correct:
-            return position
-    return 0
+def _level(i: int) -> tuple[str, str, int]:
+    return LEVELS[CASES[i]["level"]]
 
 
-def rank_for(solved: int) -> str:
-    title = RANKS[0][1]
-    for minimum, name in RANKS:
-        if solved >= minimum:
-            title = name
-    return title
+# ------------------------------------------------------------------ text builders
 
-
-def next_rank_info(solved: int) -> str:
-    for minimum, name in RANKS:
-        if minimum > solved:
-            return f"{minimum - solved} more case(s) → {name}"
-    return "Top rank reached 🌟"
-
-
-def _bar(done: int, total: int, width: int = 12) -> str:
-    filled = int(width * done / total) if total else 0
-    return "█" * filled + "░" * (width - filled)
-
-
-def _safe_index(value: Any) -> int | None:
-    try:
-        index = int(value)
-    except (TypeError, ValueError):
-        return None
-    return index if 0 <= index < len(MYSTERIES) else None
-
-
-# ============================================================
-# PROGRESS STORAGE
-# ============================================================
-
-def _load() -> dict[str, Any]:
-    try:
-        data = json.loads(PROGRESS_FILE.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and isinstance(data.get("users"), dict):
-            return data
-    except (OSError, json.JSONDecodeError):
-        pass
-    return {"users": {}}
-
-
-def _save(data: dict[str, Any]) -> None:
-    PROGRESS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    temp = PROGRESS_FILE.with_suffix(".tmp")
-    temp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    temp.replace(PROGRESS_FILE)
-
-
-def _blank(name: str = "Detective") -> dict[str, Any]:
-    return {"name": name, "solved": [], "points": 0, "streak": 0, "best_streak": 0, "failed": 0, "last": None}
-
-
-def get_progress(user_id: int) -> dict[str, Any]:
-    with _LOCK:
-        user = _load()["users"].get(str(user_id))
-    merged = _blank()
-    if isinstance(user, dict):
-        merged.update(user)
-    return merged
-
-
-def record_result(user_id: int, name: str, index: int, solved: bool, tries: int, hint_used: bool) -> dict[str, Any]:
-    """Store a finished case. Points are only awarded the first time a case is solved."""
-    with _LOCK:
-        data = _load()
-        user = data["users"].setdefault(str(user_id), _blank(name))
-        for key, value in _blank(name).items():
-            user.setdefault(key, value)
-        user["name"] = name or user.get("name", "Detective")
-        user["last"] = date.today().isoformat()
-        awarded, first_time = 0, False
-        if solved:
-            first_time = index not in user["solved"]
-            user["streak"] += 1
-            user["best_streak"] = max(user["best_streak"], user["streak"])
-            if first_time:
-                base = DIFFICULTY[case_difficulty(index)][2]
-                awarded = base if tries <= 1 else max(1, (base + 1) // 2)
-                if hint_used:
-                    awarded = max(1, awarded - 1)
-                user["solved"].append(index)
-                user["points"] += awarded
-        else:
-            user["streak"] = 0
-            user["failed"] += 1
-        _save(data)
-        snapshot = dict(user)
-    if awarded:
-        try:  # shared XP system (best effort)
-            import xp_system
-            xp_system.add_xp(user_id, awarded, "mystery")
-        except Exception as exc:
-            print("Mystery XP warning:", exc)
-    return {"awarded": awarded, "first_time": first_time, "progress": snapshot}
-
-
-def leaderboard(limit: int = 5) -> list[dict[str, Any]]:
-    with _LOCK:
-        users = list(_load()["users"].values())
-    users = [u for u in users if isinstance(u, dict) and u.get("solved")]
-    users.sort(key=lambda u: (-int(u.get("points", 0)), -len(u.get("solved", []))))
-    return users[:limit]
-
-
-# ============================================================
-# TEXT + KEYBOARDS
-# ============================================================
-
-def _btn(text: str, data: str) -> InlineKeyboardButton:
-    return InlineKeyboardButton(text, callback_data=data)
-
-
-def _is_private(update) -> bool:
-    chat = update.effective_chat
-    return not chat or chat.type == "private"
-
-
-def _home_button(update) -> InlineKeyboardButton:
-    return _btn("🏠 Home", "home") if _is_private(update) else _btn("👥 Group", "menu_group")
-
-
-def hub_text(user_id: int) -> str:
-    progress = get_progress(user_id)
-    solved = len(progress["solved"])
-    total = len(MYSTERIES)
-    counts = difficulty_counts()
-    return (
-        "🕵️ MOODBLOOM MYSTERY CLUB\n"
-        f"{HEAD}\n\n"
-        f"📁 {total} cases  •  🟢 {counts['easy']}  🟡 {counts['medium']}  🔴 {counts['hard']}\n\n"
-        f"🏅 Rank: {rank_for(solved)}\n"
-        f"🔎 Solved: {solved}/{total}  [{_bar(solved, total)}]\n"
-        f"⭐ Points: {progress['points']}   🔥 Streak: {progress['streak']}   🏆 Best: {progress['best_streak']}\n"
-        f"🎯 Next: {next_rank_info(solved)}\n\n"
-        "Clues padho aur sabse sahi explanation chuno.\n"
-        f"Har case par {MAX_TRIES} tries aur 1 hint milta hai. Points sirf pehli baar solve karne par."
-    )
-
-
-def hub_keyboard(update) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([
-        [_btn("🎲 Random Case", "mb_mystery|new")],
-        [_btn("🟢 Easy", "mb_mystery|diff|easy"), _btn("🟡 Medium", "mb_mystery|diff|medium"), _btn("🔴 Hard", "mb_mystery|diff|hard")],
-        [_btn("📚 Browse Cases", "mb_mystery|menu|0"), _btn("🏆 Top Detectives", "mb_mystery|top")],
-        [_home_button(update)],
-    ])
-
-
-def case_text(index: int, wrong: set[int] | None = None, banner: str | None = None) -> str:
-    case = MYSTERIES[index]
-    wrong = wrong or set()
-    emoji, label, points = DIFFICULTY[case_difficulty(index)]
-    clues = "\n".join(f"{NUMBERS[i] if i < len(NUMBERS) else '▫️'} {clue}" for i, clue in enumerate(case["clues"]))
-    options = []
-    for position, (answer, _) in enumerate(case["answers"]):
-        mark = "✖️" if position in wrong else LETTERS[position]
-        options.append(f"{mark} {answer}")
-    parts = [
-        f"🕵️ CASE #{index + 1} • {case['title']}",
-        f"{emoji} {label}  •  ⭐ up to {points} pts  •  🔎 {len(case['clues'])} clues",
-        HEAD,
-        "",
-        "🔎 CLUES",
-        clues,
-        "",
-        "❓ Kya hua tha? Sabse sahi explanation chuno:",
-        "",
-        "\n\n".join(options),
-    ]
+def case_text(i: int, clues: int, cleared: list[int], banner: str | None = None) -> str:
+    c = CASES[i]
+    icon, label, _ = _level(i)
+    lines = [f"🕵️ CASE #{i + 1}: {c['title']}", f"{icon} {label}", HEAD]
     if banner:
-        parts += ["", banner]
-    return "\n".join(parts)
+        lines += [banner, ""]
+    lines += [f"📖 {c['story']}", "", "👥 SUSPECTS"]
+    for j, (name, role, said) in enumerate(c["suspects"]):
+        mark = "❌ " if j in cleared else ""
+        lines.append(f"{NUM[j]} {mark}{name} ({role})\n   💬 \"{said}\"")
+    lines += ["", f"🔎 CLUES ({clues}/{len(c['clues'])})"]
+    lines += [f"{n}. {t}" for n, t in enumerate(c["clues"][:clues], 1)]
+    lines += [HEAD, "Ek suspect ka bayan clues se match nahi karta. Kaun hai gunehgaar? 👇"]
+    return "\n".join(lines)
 
 
-def case_keyboard(index: int, order: list[int], wrong: set[int], hint_used: bool, group: bool) -> InlineKeyboardMarkup:
-    row = [_btn(LETTERS[pos], f"mb_mystery|ans|{index}|{pos}") for pos in order if pos not in wrong]
-    rows = [row]
+def solved_text(i: int, winner: str, points: int, coins: int, clues: int) -> str:
+    c = CASES[i]
+    return (f"🕵️ CASE #{i + 1}: {c['title']} — SOLVED ✅\n{HEAD}\n"
+            f"🏆 {winner} ne gunehgaar pakad liya: {c['suspects'][c['culprit']][0]}!\n"
+            f"⭐ +{points} points   🪙 +{coins} coins   (clues khule: {clues})\n\n"
+            f"🧩 KAISE PAKDA:\n{c['solution']}")
+
+
+def failed_text(i: int) -> str:
+    c = CASES[i]
+    return (f"🕵️ CASE #{i + 1}: {c['title']} — UNSOLVED ❌\n{HEAD}\n"
+            f"Asli gunehgaar tha: {c['suspects'][c['culprit']][0]}\n\n🧩 KAISE PAKDA JA SAKTA THA:\n{c['solution']}")
+
+
+def hub_text(uid: int) -> str:
+    rec = _u(uid)
+    done = len(rec["solved"])
+    return (f"🕵️ MYSTERY CLUB\n{HEAD}\n"
+            f"{rank_for(rec['points'])} • ⭐ {rec['points']} points\n"
+            f"📁 Cases solved: {done}/{len(CASES)}   🔥 Daily streak: {rec['streak']}\n"
+            f"🎯 {next_rank(rec['points'])}\n\n"
+            "Har case me kahani, 4 suspects aur clues hote hain. Clues se pata lagao ki kiska bayan jhootha hai!\n"
+            "• Kam clues me solve = zyada points\n• Group me sabse pehle sahi pakadne wale ko inaam")
+
+
+def hub_keyboard(group: bool) -> InlineKeyboardMarkup:
+    rows = [[InlineKeyboardButton("🎲 Naya case", callback_data="mb_mystery|new"),
+             InlineKeyboardButton("📅 Aaj ka case", callback_data="mb_mystery|daily")],
+            [InlineKeyboardButton("📁 Saare cases", callback_data="mb_mystery|menu|0"),
+             InlineKeyboardButton("🏆 Top detectives", callback_data="mb_mystery|top")]]
     if not group:
-        extra = []
-        if not hint_used and len(row) > 2:
-            extra.append(_btn("💡 Hint", f"mb_mystery|hint|{index}"))
-        extra.append(_btn("🏳️ Give up", f"mb_mystery|giveup|{index}"))
-        rows.append(extra)
-    rows.append([_btn("🎲 New Case", "mb_mystery|new"), _btn("🕵️ Hub", "mb_mystery|hub")])
+        rows.append([InlineKeyboardButton("🏠 Home", callback_data="home")])
     return InlineKeyboardMarkup(rows)
 
 
-def solved_text(index: int, result: dict[str, Any], tries: int, solver: str | None = None) -> str:
-    case = MYSTERIES[index]
-    progress = result["progress"]
-    solved = len(progress["solved"])
-    if result["first_time"]:
-        reward = f"⭐ +{result['awarded']} points" + (" (first try!)" if tries <= 1 else " (second try)")
-    else:
-        reward = "ℹ️ Ye case pehle solve ho chuka hai — nayi points nahi."
-    who = f"🏆 Solved by {solver}\n" if solver else ""
-    return (
-        f"🕵️ CASE #{index + 1} • {case['title']}\n"
-        f"{HEAD}\n\n"
-        "✨ CASE SOLVED! ✨\n"
-        f"{who}\n"
-        f"🔎 SOLUTION\n{case['answers'][correct_index(index)][0]}\n\n"
-        f"{reward}\n"
-        f"🔥 Streak: {progress['streak']}   🔎 Solved: {solved}/{len(MYSTERIES)}\n"
-        f"🏅 {rank_for(solved)}"
-    )
-
-
-def failed_text(index: int, chosen: int | None = None) -> str:
-    case = MYSTERIES[index]
-    picked = f"🫵 Tumhara option:\n{case['answers'][chosen][0]}\n\n" if chosen is not None else ""
-    return (
-        f"🕵️ CASE #{index + 1} • {case['title']}\n"
-        f"{HEAD}\n\n"
-        "🔒 CASE CLOSED\n\n"
-        f"{picked}"
-        f"✅ SAHI JAWAB\n{case['answers'][correct_index(index)][0]}\n\n"
-        "💡 Tip: har clue ko option ke saath ek-ek karke match karo."
-    )
-
-
-def after_keyboard(index: int, retry: bool = True) -> InlineKeyboardMarkup:
-    rows = []
-    if retry:
-        rows.append([_btn("🔁 Try this case again", f"mb_mystery|open|{index}")])
-    rows.append([_btn("➡️ Next Case", "mb_mystery|new"), _btn("🕵️ Hub", "mb_mystery|hub")])
+def case_keyboard(i: int, clues: int, cleared: list[int], group: bool) -> InlineKeyboardMarkup:
+    c = CASES[i]
+    accuse = [InlineKeyboardButton(f"{NUM[j]} {c['suspects'][j][0].split()[0]}", callback_data=f"mb_mystery|acc|{i}|{j}")
+              for j in range(len(c["suspects"])) if j not in cleared]
+    rows = [accuse[k:k + 2] for k in range(0, len(accuse), 2)]
+    nxt = clues + 1
+    if nxt <= len(c["clues"]):
+        cost = CLUE_COST.get(nxt, 0)
+        rows.append([InlineKeyboardButton(f"🔎 Clue {nxt}" + (f" ({cost} 🪙)" if cost else " (free)"),
+                                          callback_data=f"mb_mystery|clue|{i}")])
+    tail = [InlineKeyboardButton("🎲 Naya case", callback_data="mb_mystery|new")]
+    if not group:
+        tail.append(InlineKeyboardButton("🏳️ Hal batao", callback_data=f"mb_mystery|give|{i}"))
+    rows.append(tail)
     return InlineKeyboardMarkup(rows)
 
 
-# ============================================================
-# MESSAGE HELPERS
-# ============================================================
+def after_keyboard(group: bool) -> InlineKeyboardMarkup:
+    rows = [[InlineKeyboardButton("🎲 Agla case", callback_data="mb_mystery|new"),
+             InlineKeyboardButton("🏆 Top", callback_data="mb_mystery|top")]]
+    return InlineKeyboardMarkup(rows)
 
-async def _edit_or_send(update, text: str, keyboard: InlineKeyboardMarkup) -> None:
-    query = update.callback_query
-    if query:
-        try:
-            await query.edit_message_text(text, reply_markup=keyboard)
-            return
-        except BadRequest as exc:
-            if "not modified" in str(exc).lower():
-                return
-        except Exception:
-            pass
-        if query.message:
-            await query.message.reply_text(text, reply_markup=keyboard)
+
+def daily_teaser() -> tuple[str, int]:
+    i = daily_index()
+    c = CASES[i]
+    icon, label, _ = _level(i)
+    text = (f"🕵️ AAJ KA MYSTERY\n{HEAD}\n🔎 {c['title']}  {icon} {label}\n\n📖 {c['story']}\n\n"
+            "👥 4 suspects, ek jhootha bayan. Case kholo aur gunehgaar pakdo! +bonus coins 🪙")
+    return text, i
+
+
+# ------------------------------------------------------------------ live state (survives restarts)
+
+def _key(chat_id: int, msg_id: int) -> str:
+    return f"{chat_id}:{msg_id}"
+
+
+def _live(chat_id: int, msg_id: int, i: int | None = None) -> dict | None:
+    live = store.data["live"]
+    st = live.get(_key(chat_id, msg_id))
+    if st is None and i is not None:
+        st = live[_key(chat_id, msg_id)] = {"case": i, "clues": START_CLUES, "cleared": [], "tries": {}, "done": False,
+                                            "t": _time.time()}
+        if len(live) > 300:
+            for k in sorted(live, key=lambda k: live[k].get("t", 0))[:100]:
+                live.pop(k, None)
+        store.touch()
+    return st
+
+
+def pick_case(uid: int) -> int:
+    solved = set(_u(uid)["solved"])
+    fresh = [i for i in range(len(CASES)) if i not in solved]
+    import random
+    return random.choice(fresh or list(range(len(CASES))))
+
+
+# ------------------------------------------------------------------ actions
+
+async def _present(update: Update, text: str, markup: InlineKeyboardMarkup, group: bool, new_message: bool) -> object | None:
+    q = update.callback_query
+    msg = q.message if q else update.effective_message
+    if new_message or not q:
+        return await msg.reply_text(text, reply_markup=markup)
+    try:
+        await msg.edit_text(text, reply_markup=markup)
+        return msg
+    except TelegramError:
+        return msg
+
+
+async def show_hub(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    group = update.effective_chat.type != "private"
+    await _present(update, hub_text(update.effective_user.id), hub_keyboard(group), group, new_message=not update.callback_query)
+
+
+async def open_case(update: Update, context: ContextTypes.DEFAULT_TYPE, i: int) -> None:
+    if not 0 <= i < len(CASES):
         return
-    if update.effective_message:
-        await update.effective_message.reply_text(text, reply_markup=keyboard)
+    group = update.effective_chat.type != "private"
+    text = case_text(i, START_CLUES, [])
+    sent = await _present(update, text, case_keyboard(i, START_CLUES, [], group), group, new_message=group)
+    if sent is not None:
+        _live(sent.chat_id, sent.message_id, i)
 
 
-def _name(update) -> str:
-    user = update.effective_user
-    return (getattr(user, "full_name", None) or getattr(user, "first_name", None) or "Detective")[:40]
-
-
-# ============================================================
-# FLOW
-# ============================================================
-
-def pick_case(user_id: int, difficulty: str | None = None, avoid: int | None = None) -> int:
-    solved = set(get_progress(user_id)["solved"])
-    pool = [i for i in range(len(MYSTERIES)) if difficulty is None or case_difficulty(i) == difficulty]
-    fresh = [i for i in pool if i not in solved and i != avoid]
-    return random.choice(fresh or [i for i in pool if i != avoid] or pool)
-
-
-def _state(context) -> dict[int, dict[str, Any]]:
-    states = context.user_data.setdefault("mb_mystery_state", {})
-    if len(states) > 6:
-        for key in list(states)[:-3]:
-            states.pop(key, None)
-    return states
-
-
-def _fresh_state(index: int) -> dict[str, Any]:
-    return {"order": list(range(len(MYSTERIES[index]["answers"]))), "wrong": [], "tries": 0, "hint": False}
-
-
-async def show_hub(update, context) -> None:
-    user = update.effective_user
-    await _edit_or_send(update, hub_text(user.id if user else 0), hub_keyboard(update))
-
-
-async def open_case(update, context, index: int) -> None:
-    group = not _is_private(update)
-    order = list(range(len(MYSTERIES[index]["answers"])))
-    random.shuffle(order)
-    if not group:
-        state = _fresh_state(index)
-        state["order"] = order
-        _state(context)[index] = state
-    await _edit_or_send(update, case_text(index), case_keyboard(index, order, set(), False, group))
-
-
-async def mystery_command(update, context) -> None:
-    if not MYSTERIES:
-        if update.effective_message:
-            await update.effective_message.reply_text("Abhi koi mystery available nahi hai.")
-        return
+async def mystery_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    common.remember(update.effective_user)
+    arg = (context.args[0].lower() if context.args else "")
+    if arg in ("daily", "aaj"):
+        return await open_case(update, context, daily_index())
+    if arg in ("new", "start"):
+        return await open_case(update, context, pick_case(update.effective_user.id))
     await show_hub(update, context)
 
 
-async def _show_menu(update, page: int = 0) -> None:
-    user = update.effective_user
-    solved = set(get_progress(user.id)["solved"]) if user else set()
-    pages = max(1, (len(MYSTERIES) + MYSTERIES_PER_PAGE - 1) // MYSTERIES_PER_PAGE)
+async def _show_menu(update: Update, page: int) -> None:
+    uid = update.effective_user.id
+    solved = set(_u(uid)["solved"])
+    pages = max(1, -(-len(CASES) // PER_PAGE))
     page = max(0, min(page, pages - 1))
-    start = page * MYSTERIES_PER_PAGE
     rows = []
-    for index in range(start, min(len(MYSTERIES), start + MYSTERIES_PER_PAGE)):
-        done = "✅" if index in solved else DIFFICULTY[case_difficulty(index)][0]
-        rows.append([_btn(f"{done} #{index + 1} {MYSTERIES[index]['title']}"[:60], f"mb_mystery|open|{index}")])
+    for i in range(page * PER_PAGE, min(len(CASES), (page + 1) * PER_PAGE)):
+        icon = _level(i)[0]
+        rows.append([InlineKeyboardButton(f"{'✅' if i in solved else icon} #{i + 1} {CASES[i]['title']}",
+                                          callback_data=f"mb_mystery|open|{i}")])
     nav = []
     if page > 0:
-        nav.append(_btn("⬅️ Prev", f"mb_mystery|menu|{page - 1}"))
-    nav.append(_btn(f"{page + 1}/{pages}", "mb_mystery|noop"))
+        nav.append(InlineKeyboardButton("⬅️", callback_data=f"mb_mystery|menu|{page - 1}"))
+    nav.append(InlineKeyboardButton(f"{page + 1}/{pages}", callback_data="mb_mystery|noop"))
     if page < pages - 1:
-        nav.append(_btn("Next ➡️", f"mb_mystery|menu|{page + 1}"))
-    rows.append(nav)
-    rows.append([_btn("🕵️ Hub", "mb_mystery|hub")])
-    text = (
-        "📚 CASE FILES\n"
-        f"{HEAD}\n\n"
-        "✅ solved  •  🟢 easy  🟡 medium  🔴 hard\n"
-        f"Solved: {len(solved)}/{len(MYSTERIES)}"
-    )
-    await _edit_or_send(update, text, InlineKeyboardMarkup(rows))
+        nav.append(InlineKeyboardButton("➡️", callback_data=f"mb_mystery|menu|{page + 1}"))
+    rows += [nav, [InlineKeyboardButton("↩️ Mystery Club", callback_data="mb_mystery|hub")]]
+    group = update.effective_chat.type != "private"
+    await _present(update, f"📁 CASE FILES\n{HEAD}\n🟢 easy  🟡 medium  🔴 hard   ✅ solved", InlineKeyboardMarkup(rows), group, False)
 
 
-async def _show_top(update) -> None:
-    board = leaderboard(5)
-    medals = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣"]
-    if not board:
-        body = "Abhi tak kisi ne case solve nahi kiya. Pehle detective bano! 🕵️"
-    else:
-        body = "\n".join(
-            f"{medals[i]} {u.get('name', 'Detective')} — ⭐ {u.get('points', 0)}  •  🔎 {len(u.get('solved', []))}  •  {rank_for(len(u.get('solved', [])))}"
-            for i, u in enumerate(board)
-        )
-    await _edit_or_send(update, f"🏆 TOP DETECTIVES\n{HEAD}\n\n{body}", InlineKeyboardMarkup([[_btn("🕵️ Hub", "mb_mystery|hub")]]))
+async def _show_top(update: Update) -> None:
+    ranked = sorted(store.data["users"].values(), key=lambda r: r["points"], reverse=True)[:10]
+    lines = [f"🏆 TOP DETECTIVES\n{HEAD}"]
+    for n, r in enumerate(ranked, 1):
+        if r["points"] <= 0:
+            break
+        medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(n, f"{n}.")
+        lines.append(f"{medal} {str(r['name'])[:20]} — ⭐ {r['points']} • {len(r['solved'])} cases • {rank_for(r['points'])}")
+    if len(lines) == 1:
+        lines.append("Abhi koi detective nahi. Pehla case solve karo!")
+    group = update.effective_chat.type != "private"
+    await _present(update, "\n".join(lines), InlineKeyboardMarkup([[InlineKeyboardButton("↩️ Mystery Club", callback_data="mb_mystery|hub")]]), group, False)
 
 
-async def _answer(update, context, index: int, chosen: int) -> None:
-    query = update.callback_query
+def _points_for(i: int, clues: int) -> int:
+    return max(10, _level(i)[2] - 8 * (clues - START_CLUES))
+
+
+async def _accuse(update: Update, context: ContextTypes.DEFAULT_TYPE, i: int, j: int) -> None:
+    q, user = update.callback_query, update.effective_user
+    group = update.effective_chat.type != "private"
+    st = _live(q.message.chat_id, q.message.message_id, i)
+    c = CASES[i]
+    if st["done"]:
+        return await q.answer("Ye case ho chuka hai. Naya case kholo 🎲", show_alert=True)
+    if j in st["cleared"] or not 0 <= j < len(c["suspects"]):
+        return await q.answer("Is suspect ko pehle hi clear kiya ja chuka hai.", show_alert=True)
+    limit = MAX_TRIES_GROUP if group else MAX_TRIES_PRIVATE
+    used = st["tries"].get(str(user.id), 0)
+    if used >= limit:
+        return await q.answer("Aapke accusations khatam ho gaye. Doosre detectives ko try karne do 🕵️" if group
+                              else "Accusations khatam!", show_alert=True)
+    st["tries"][str(user.id)] = used + 1
+    store.touch()
+    name = user.first_name or "Detective"
+    if j == c["culprit"]:
+        st["done"] = True
+        pts = _points_for(i, st["clues"])
+        coins = pts // 2
+        rec = _u(user.id, name)
+        first_time = i not in rec["solved"]
+        if first_time:
+            rec["solved"].append(i)
+            rec["points"] += pts
+        else:
+            pts, coins = pts // 4, coins // 4          # replaying a solved case pays a little only
+            rec["points"] += pts
+        bonus = ""
+        if i == daily_index() and common.today() not in rec.get("daily_done", []):
+            rec.setdefault("daily_done", []).append(common.today())
+            rec["daily_done"] = rec["daily_done"][-5:]
+            rec["streak"] = rec["streak"] + 1 if rec.get("last_daily") == common.yesterday() else 1
+            rec["best_streak"] = max(rec.get("best_streak", 0), rec["streak"])
+            rec["last_daily"] = common.today()
+            coins += 20
+            bonus = f"\n📅 Daily case bonus +20 🪙  (streak {rec['streak']} 🔥)"
+        try:
+            import economy
+            economy.add_coins(user.id, coins, "mystery")
+        except Exception:
+            pass
+        store.touch()
+        await q.answer("Sahi pakda! 🎉")
+        try:
+            await q.message.edit_text(solved_text(i, name, pts, coins, st["clues"]) + bonus, reply_markup=after_keyboard(group))
+        except TelegramError:
+            pass
+        try:
+            import badges
+            await badges.announce_new(context, q.message.chat_id, user)
+        except Exception:
+            pass
+        return
+    # wrong accusation
+    st["cleared"].append(j)
+    left = len(c["suspects"]) - len(st["cleared"])
+    if not group and st["tries"][str(user.id)] >= MAX_TRIES_PRIVATE:
+        st["done"] = True
+        store.touch()
+        await q.answer("Galat! Accusations khatam.", show_alert=True)
+        try:
+            await q.message.edit_text(failed_text(i), reply_markup=after_keyboard(group))
+        except TelegramError:
+            pass
+        return
+    await q.answer(f"❌ {c['suspects'][j][0]} gunehgaar nahi nikla!", show_alert=True)
+    banner = f"❌ {name} ne {c['suspects'][j][0]} par ilzaam lagaya — galat nikla!"
+    try:
+        await q.message.edit_text(case_text(i, st["clues"], st["cleared"], banner), reply_markup=case_keyboard(i, st["clues"], st["cleared"], group))
+    except TelegramError:
+        pass
+
+
+async def _clue(update: Update, context: ContextTypes.DEFAULT_TYPE, i: int) -> None:
+    q, user = update.callback_query, update.effective_user
+    group = update.effective_chat.type != "private"
+    st = _live(q.message.chat_id, q.message.message_id, i)
+    c = CASES[i]
+    if st["done"]:
+        return await q.answer("Ye case ho chuka hai.", show_alert=True)
+    if st["clues"] >= len(c["clues"]):
+        return await q.answer("Saare clues khul chuke hain.", show_alert=True)
+    nxt = st["clues"] + 1
+    cost = CLUE_COST.get(nxt, 0)
+    if cost:
+        try:
+            import economy
+            if not economy.spend(user.id, cost):
+                return await q.answer(f"Is clue ke liye {cost} coins chahiye. /checkin aur /spin se coins kamao!", show_alert=True)
+        except Exception:
+            pass
+    st["clues"] = nxt
+    store.touch()
+    await q.answer(f"Clue {nxt} khul gaya 🔎")
+    try:
+        await q.message.edit_text(case_text(i, nxt, st["cleared"], f"🔎 {user.first_name} ne clue {nxt} khola"),
+                                  reply_markup=case_keyboard(i, nxt, st["cleared"], group))
+    except TelegramError:
+        pass
+
+
+async def _give_up(update: Update, context: ContextTypes.DEFAULT_TYPE, i: int) -> None:
+    q = update.callback_query
+    st = _live(q.message.chat_id, q.message.message_id, i)
+    if update.effective_chat.type != "private":
+        return await q.answer("Group me give-up nahi hota.", show_alert=True)
+    st["done"] = True
+    store.touch()
+    await q.answer()
+    try:
+        await q.message.edit_text(failed_text(i), reply_markup=after_keyboard(False))
+    except TelegramError:
+        pass
+
+
+# ------------------------------------------------------------------ router
+
+async def handle_mystery_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    q = update.callback_query
+    if not q:
+        return
+    parts = (q.data or "").split("|")
+    action = parts[1] if len(parts) > 1 else ""
     user = update.effective_user
-    group = not _is_private(update)
-    case = MYSTERIES[index]
-    if chosen < 0 or chosen >= len(case["answers"]):
-        await query.answer("Option expire ho gaya.", show_alert=True)
-        return
-    is_correct = bool(case["answers"][chosen][1])
+    common.remember(user)
+    _u(user.id, user.first_name or "Detective")
 
-    if group:
-        tries_map = context.chat_data.setdefault("mb_mystery_tries", {})
-        if len(tries_map) > 300:
-            tries_map.clear()
-        key = f"{query.message.message_id}:{user.id}"
-        used = int(tries_map.get(key, 0))
-        if used >= MAX_TRIES:
-            await query.answer("Aapke tries khatam. Dusre members try karenge! 😄", show_alert=True)
-            return
-        if not is_correct:
-            tries_map[key] = used + 1
-            left = MAX_TRIES - used - 1
-            await query.answer("❌ Ye nahi hai." + (f" {left} try baaki." if left else " Aapke tries khatam."), show_alert=True)
-            return
-        await query.answer("🎉 Sahi jawab!")
-        result = record_result(user.id, _name(update), index, True, used + 1, False)
-        await _edit_or_send(update, solved_text(index, result, used + 1, solver=_name(update)), after_keyboard(index, retry=False))
-        return
-
-    states = _state(context)
-    state = states.get(index) or _fresh_state(index)
-    states[index] = state
-    if chosen in state["wrong"]:
-        await query.answer("Ye option pehle hi hata diya gaya hai.")
-        return
-    state["tries"] += 1
-    if is_correct:
-        await query.answer("🎉 Case solved!")
-        result = record_result(user.id, _name(update), index, True, state["tries"], state["hint"])
-        states.pop(index, None)
-        await _edit_or_send(update, solved_text(index, result, state["tries"]), after_keyboard(index, retry=False))
-        return
-    state["wrong"].append(chosen)
-    remaining = [p for p in range(len(case["answers"])) if p not in state["wrong"]]
-    if state["tries"] >= MAX_TRIES or len(remaining) <= 1:
-        await query.answer("❌ Galat. Case close ho gaya.")
-        record_result(user.id, _name(update), index, False, state["tries"], state["hint"])
-        states.pop(index, None)
-        await _edit_or_send(update, failed_text(index, chosen), after_keyboard(index))
-        return
-    await query.answer("❌ Galat! Ek aur try.")
-    banner = f"❌ Ye option clues se match nahi hua. {MAX_TRIES - state['tries']} try baaki."
-    await _edit_or_send(update, case_text(index, set(state["wrong"]), banner),
-                        case_keyboard(index, state["order"], set(state["wrong"]), state["hint"], False))
-
-
-async def _hint(update, context, index: int) -> None:
-    query = update.callback_query
-    if not _is_private(update):
-        await query.answer("Hints sirf private chat mein milte hain.", show_alert=True)
-        return
-    case = MYSTERIES[index]
-    states = _state(context)
-    state = states.get(index) or _fresh_state(index)
-    states[index] = state
-    if state["hint"]:
-        await query.answer("Is case ka hint use ho chuka hai.", show_alert=True)
-        return
-    right = correct_index(index)
-    candidates = [p for p in range(len(case["answers"])) if p != right and p not in state["wrong"]]
-    if len(candidates) < 2:
-        await query.answer("Ab hint ki zarurat nahi — bas 2 option bache hain!", show_alert=True)
-        return
-    state["wrong"].append(random.choice(candidates))
-    state["hint"] = True
-    await query.answer("💡 Ek galat option hata diya.")
-    await _edit_or_send(update, case_text(index, set(state["wrong"]), "💡 Hint used: ek galat option hata diya gaya. (−1 point)"),
-                        case_keyboard(index, state["order"], set(state["wrong"]), True, False))
-
-
-async def _giveup(update, context, index: int) -> None:
-    query = update.callback_query
-    if not _is_private(update):
-        await query.answer()
-        return
-    user = update.effective_user
-    state = _state(context).pop(index, None)
-    await query.answer("Case reveal kar raha hu.")
-    record_result(user.id, _name(update), index, False, state["tries"] if state else 0, bool(state and state["hint"]))
-    await _edit_or_send(update, failed_text(index), after_keyboard(index))
-
-
-async def handle_mystery_callback(update, context) -> None:
-    query = update.callback_query
-    if not query:
-        return
-    parts = (query.data or "").split("|")
-    if len(parts) < 2 or parts[0] != "mb_mystery" or not MYSTERIES:
-        await query.answer("Mystery expire ho gayi. /mystery se dobara kholo.", show_alert=True)
-        return
-    action = parts[1]
-    user = update.effective_user
+    def num(k: int) -> int | None:
+        try:
+            v = int(parts[k])
+            return v if 0 <= v < 1000 else None
+        except (IndexError, ValueError):
+            return None
 
     if action == "noop":
-        await query.answer()
-        return
+        return await q.answer()
     if action == "hub":
-        await query.answer()
+        await q.answer()
         return await show_hub(update, context)
-    if action in ("start", "new"):
-        await query.answer()
-        return await open_case(update, context, pick_case(user.id))
-    if action == "diff" and len(parts) > 2 and parts[2] in DIFFICULTY:
-        await query.answer()
-        return await open_case(update, context, pick_case(user.id, parts[2]))
     if action == "top":
-        await query.answer()
+        await q.answer()
         return await _show_top(update)
     if action == "menu":
-        await query.answer()
-        try:
-            page = int(parts[2])
-        except (IndexError, ValueError):
-            page = 0
-        return await _show_menu(update, page)
-
-    index = _safe_index(parts[2]) if len(parts) > 2 else None
-    if index is None:
-        await query.answer("Case available nahi hai.", show_alert=True)
-        return
+        await q.answer()
+        return await _show_menu(update, num(2) or 0)
+    if action in ("new", "start"):
+        await q.answer()
+        return await open_case(update, context, pick_case(user.id))
+    if action == "daily":
+        await q.answer()
+        return await open_case(update, context, daily_index())
+    i = num(2)
+    if i is None or i >= len(CASES):
+        return await q.answer("Ye purani mystery thi. /mystery se naya case kholo 🕵️", show_alert=True)
     if action == "open":
-        await query.answer()
-        return await open_case(update, context, index)
-    if action == "ans" and len(parts) > 3:
-        try:
-            chosen = int(parts[3])
-        except ValueError:
-            await query.answer("Option expire ho gaya.", show_alert=True)
-            return
-        return await _answer(update, context, index, chosen)
-    if action == "hint":
-        return await _hint(update, context, index)
-    if action == "giveup":
-        return await _giveup(update, context, index)
-    if action == "answer":  # legacy button from an old message: reopen that case cleanly
-        await query.answer("Ye purani mystery thi — case naye format mein khol raha hu.")
-        return await open_case(update, context, index)
-    await query.answer("Mystery expire ho gayi. /mystery se dobara kholo.", show_alert=True)
+        await q.answer()
+        return await open_case(update, context, i)
+    if action == "acc":
+        j = num(3)
+        return await _accuse(update, context, i, j if j is not None else -1)
+    if action == "clue":
+        return await _clue(update, context, i)
+    if action == "give":
+        return await _give_up(update, context, i)
+    await q.answer("Ye purani mystery thi. /mystery se naya case kholo 🕵️", show_alert=True)
 
 
 def register_mystery_handlers(application):

@@ -22,7 +22,6 @@ GROUP_HELP = (
     "• /chatrank — who is most active (today / week / month / all)\n"
     "• /groupmood • /groupfun • /groupquestion\n"
     "• /mystery — Mystery Club (first correct answer wins)\n"
-    "• /garden — shared group garden\n"
     "• /character — your Character ID card\n"
     "• /remindme 18:30 | text — reminder for yourself\n"
     "• /remindto 18:30 | text — reply to someone to remind them\n"
@@ -36,7 +35,6 @@ GROUP_HELP = (
     "• /setwelcome • /setgoodbye • /resetwelcome\n"
     "• /reminders — group reminders\n"
     "• /groupbirthday — group birthdays\n"
-    "• /gardenon • /gardenoff\n"
     "• /dailymsgs — morning/afternoon/night messages ON/OFF\n\n"
     "💡 Tip: make MoodBloom an admin so join/leave cards always work."
 )

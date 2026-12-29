@@ -127,26 +127,36 @@ PRIVATE_MENU = [
     ("help", "Show all commands"),
 ]
 
-GROUP_MENU = [
+GROUP_BASE = [
     ("group", "Group dashboard"),
-    ("hug", "Reply to someone: hug 🤗"),
-    ("kiss", "Reply to someone: kiss 😘"),
-    ("heart", "Reply to someone: send a heart"),
-    ("gift", "Reply to someone: send a gift"),
-    ("fun", "All fun commands"),
-    ("propose", "Reply to someone: propose 💞"),
-    ("couple", "Your couple card"),
-    ("quote", "Reply to a message: quote card"),
-    ("wanted", "Reply: WANTED poster"),
-    ("tod", "Truth or Dare"),
-    ("wordle", "Play Wordle together"),
-    ("checkin", "Daily check-in bonus 🪙"),
-    ("slots", "Slot machine: /slots 50"),
-    ("topgiver", "Top givers"),
     ("chatrank", "Most active members"),
     ("groupmood", "Group mood"),
     ("moodweather", "Group mood weather"),
+    ("groupfun", "Group fun"),
+    ("groupquestion", "Group question"),
+    ("mystery", "Mystery Club"),
     ("character", "Your Character ID card"),
+    ("remindme", "Remind yourself"),
+    ("remindto", "Reply to someone to remind them"),
+    ("reminders", "Reminder Studio"),
+    ("groupbirthday", "Group birthdays"),
+]
+
+GROUP_ADMIN = [
+    ("welcome", "Welcome & Goodbye Studio (admins)"),
+    ("antispam", "Admins: anti-spam ON/OFF"),
+    ("linkfilter", "Admins: link filter ON/OFF"),
+    ("warn", "Admins: reply to warn a member"),
+    ("warns", "Check warnings"),
+    ("addreply", "Admins: add auto-reply"),
+    ("replies", "List auto-replies"),
+    ("drops", "Admins: gift drops ON/OFF"),
+    ("bdaycards", "Admins: auto birthday cards"),
+    ("festivals", "Admins: festival greetings"),
+]
+
+GROUP_TAIL = [
     ("grouphelp", "Group guide"),
+    ("myid", "Show IDs"),
     ("help", "Show all commands"),
 ]

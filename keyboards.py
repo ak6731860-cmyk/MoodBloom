@@ -66,7 +66,7 @@ def bloom_dashboard_keyboard():
         [button("🎯 Goals", "v4_goals"), button("🎁 Reward", "v4_reward")],
         [button("⭐ XP", "v4_xp"), button("🌱 Journey", "v4_journey")],
         [button("📚 Study", "v4_study"), button("🔔 Notifications", "v4_notifications")],
-        [button("🕵️ Mystery", "mb_mystery|hub"), button("🌱 Garden", "garden|home")],
+        [button("🕵️ Mystery", "mb_mystery|hub")],
         [button("🏠 Home", "home")],
     ])
 
@@ -926,7 +926,6 @@ def group_keyboard():
         ],
         [
             button("🕵️ Mystery", "mb_mystery|hub"),
-            button("🌱 Garden", "garden|home"),
         ],
         [
             button("⏰ Reminder Studio", "rem2|menu|group"),

@@ -33,7 +33,6 @@ def test_mystery_group_help_and_settings_commands_are_registered():
     assert 'CommandHandler("settings", settings_command)' in bot_text
     assert 'CommandHandler("grouphelp", grouphelp_command)' in extras
     assert 'CommandHandler(["chatrank", "rank"], chatrank_command)' in extras
-    assert "garden.register_handlers(application)" in bot_text
 
 
 def test_story_feature_is_fully_removed():
@@ -47,7 +46,7 @@ def test_story_feature_is_fully_removed():
 
 
 def test_no_literal_backslash_n_in_user_visible_text():
-    for name in ("bot.py", "garden.py", "owner_tools.py", "welcome_engine.py", "reminder_engine.py", "mystery_engine.py"):
+    for name in ("bot.py", "owner_tools.py", "welcome_engine.py", "reminder_engine.py", "mystery_engine.py"):
         assert "\\\\n" not in (ROOT / name).read_text(encoding="utf-8"), name
 
 

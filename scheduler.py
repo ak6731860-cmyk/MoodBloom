@@ -447,28 +447,11 @@ async def send_night_wishes(context: ContextTypes.DEFAULT_TYPE):
 
 async def send_daily_mystery(context: ContextTypes.DEFAULT_TYPE):
     """Posts one mystery case per day to every active private chat and group."""
-    cases = getattr(mystery_engine, "MYSTERIES", [])
-    if not cases:
-        print("⚠️ Daily mystery skipped: no mystery cases available.")
-        return
-
-    now = datetime_now()
-    index = (now.date().toordinal() - 1) % len(cases)
-    mystery = cases[index]
-    title = mystery.get("title", "Aaj Ka Mystery")
-    clues = mystery.get("clues", [])
-    clue_text = "\n".join(f"• {clue}" for clue in clues)
-    text = (
-        f"🕵️ Aaj Ka Mystery\n\n"
-        f"🔎 {title}\n\n"
-        f"{clue_text}\n\n"
-        "🧠 Clues ko dhyaan se dekho… answer socho!\n"
-        "👇 Case open karke solve karo."
-    )
+    text, index = mystery_engine.daily_teaser()
 
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
     markup = InlineKeyboardMarkup([
-        [InlineKeyboardButton("🕵️ Solve Mystery", callback_data=f"mb_mystery|open|{index}")]
+        [InlineKeyboardButton("🕵️ Case kholo", callback_data=f"mb_mystery|open|{index}")]
     ])
 
     sent_users = sent_groups = 0
@@ -478,6 +461,7 @@ async def send_daily_mystery(context: ContextTypes.DEFAULT_TYPE):
             if uid and daily_prefs.is_enabled("mystery", uid, False):
                 await context.bot.send_message(chat_id=int(uid), text=text, reply_markup=markup)
                 sent_users += 1
+                await asyncio.sleep(0.05)
         except Exception as error:
             print(f"⚠️ Daily mystery user error: {error}")
 
@@ -487,6 +471,7 @@ async def send_daily_mystery(context: ContextTypes.DEFAULT_TYPE):
             if gid and daily_prefs.is_enabled("mystery", gid, True):
                 await context.bot.send_message(chat_id=int(gid), text=text, reply_markup=markup)
                 sent_groups += 1
+                await asyncio.sleep(0.05)
         except Exception as error:
             print(f"⚠️ Daily mystery group error: {error}")
 

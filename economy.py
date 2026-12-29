@@ -44,7 +44,7 @@ SHOP: dict[str, dict[str, Any]] = {
     "t_chai": {"cat": "titles", "name": "☕ Chai Lover", "price": 150},
     "t_cutie": {"cat": "titles", "name": "🌸 Cutie Pie", "price": 200},
     "t_owl": {"cat": "titles", "name": "🦉 Night Owl", "price": 250},
-    "t_king": {"cat": "titles", "name": "👑 Garden King", "price": 400},
+    "t_king": {"cat": "titles", "name": "👑 Bloom King", "price": 400},
     "t_heart": {"cat": "titles", "name": "💖 Heart Thief", "price": 500},
     "t_legend": {"cat": "titles", "name": "🔥 Legend", "price": 800},
     "t_boss": {"cat": "titles", "name": "😎 Group Boss", "price": 1000},
