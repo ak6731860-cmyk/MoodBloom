@@ -152,3 +152,16 @@ Notes:
 - **/usage (sirf owner):** /usage ya /usage 30 — top commands, kaunse menu commands kabhi nahi chale, top buttons, active users.
 - **Garden hata diya.** Shop title "Garden King" ka naam ab "Bloom King".
 - Purana garden data file: data/group_world.json — ye bekaar hai, haath se delete kar sakte ho. Purani mystery progress: data/mystery_progress.json — ye bhi ab use nahi hoti.
+
+
+## V8.1
+- **Mystery Club: 72 cases** (easy/medium/hard, alibi + logic puzzles). Daily case in sab me se rotate hota hai.
+- **Anonymous safety (/askme, /admirer):** har anonymous message par `🚨 Report` button. Report owner ko jaati hai (message, sender ID, reporter ID) with `⛔ Blacklist sender` / `✅ Dismiss`. Reporter ke liye sender auto-block ho jaata hai.
+- **Owner blacklist:** `/anonban <id>`, `/anonunban <id>`, `/anonbans`. Blacklisted user na bhej sakta hai na receive kar sakta hai (vague error milta hai).
+- **Startup cleanup:** har startup par `data/group_world.json` aur `data/mystery_progress.json` delete hoti hain (bot.py `post_init`). Kaam ho jaane ke baad ye loop hata sakte ho.
+
+## V8.2
+- Mystery ab compact (short story, 1-line suspects, chhote solution).
+- Mood check-in: max 3 per din (`MOOD_DAILY_LIMIT` in bot.py).
+- Shop prices badhe; naye Premium badges (💎 VIP → ⚜️ Bloom Emperor) aur Premium card themes (Royal, Galaxy, Diamond).
+- `/steal` (reply) + `/protect`: protection 1 din = 199, 2 din = 249 (max 2 din, active rehte dobara nahi le sakte). Steal: 45% chance, 3/din thief, 2/din victim, 30 min cooldown, fail par 150 jurmana.

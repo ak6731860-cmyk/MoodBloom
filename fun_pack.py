@@ -317,7 +317,7 @@ async def quote_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 # ------------------------------------------------------------------ anonymous: /askme, /admirer
 
 ANON_DAILY_SEND, ANON_DAILY_INBOX, ANON_STATE_TTL = 8, 30, 600
-for _k, _v in (("askoff", []), ("inbox", {})):
+for _k, _v in (("askoff", []), ("inbox", {}), ("blacklist", {}), ("reports", {})):
     store.data.setdefault(_k, _v)
 
 
@@ -325,6 +325,9 @@ def _anon_ok(sender_id: int, recipient_id: int, text: str) -> str | None:
     """Return an error string, or None when the message may be sent (and count it)."""
     if recipient_id == sender_id:
         return "Khud ko anonymous message nahi bhej sakte 😄"
+    bl = store.data["blacklist"]
+    if str(sender_id) in bl or str(recipient_id) in bl:
+        return "Ye message deliver nahi ho sakta."
     if recipient_id in store.data["askoff"]:
         return "Ye user abhi anonymous messages nahi le raha."
     if str(sender_id) in store.data["blocked"].get(str(recipient_id), []):
@@ -380,7 +383,8 @@ async def _deliver_anon(context, sender_id: int, recipient_id: int, text: str, l
             recipient_id, f"{label}\n\n{text}\n\n(Ye anonymous hai — bhejne wale ka naam koi nahi jaanta.)",
             reply_markup=InlineKeyboardMarkup([[
                 InlineKeyboardButton("↩️ Anonymous jawab do", callback_data=f"fn|rep|{token}"),
-                InlineKeyboardButton("🚫 Block", callback_data=f"fn|blk|{token}")]]))
+                InlineKeyboardButton("🚫 Block", callback_data=f"fn|blk|{token}"),
+                InlineKeyboardButton("🚨 Report", callback_data=f"fn|rpt|{token}")]]))
         return True
     except TelegramError:
         tokens.pop(token, None)
@@ -593,6 +597,61 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             await query.edit_message_reply_markup(reply_markup=None)
         except TelegramError:
             pass
+    elif action == "rpt" and len(parts) > 2:
+        info = _token_info(parts[2])
+        if not info or (info.get("r") and info["r"] != user.id):
+            return await query.answer("Ye button purana ho gaya.", show_alert=True)
+        reports = store.data["reports"]
+        if parts[2] in reports:
+            return await query.answer("Ye report pehle hi owner ko bhej di gayi hai.", show_alert=True)
+        if common.on_cooldown(f"anonrpt{user.id}", 30):
+            return await query.answer("Thoda ruko, phir report karo.", show_alert=True)
+        reports[parts[2]] = {"s": info["s"], "r": user.id, "k": info.get("k"), "q": info.get("q", ""), "t": common.today()}
+        if len(reports) > 500:
+            for k in list(reports)[:100]:
+                reports.pop(k, None)
+        lst = store.data["blocked"].setdefault(str(user.id), [])
+        if str(info["s"]) not in lst:
+            lst.append(str(info["s"]))   # reporter is auto-protected from this sender
+        store.touch()
+        text = ("🚨 ANONYMOUS REPORT\n\n"
+                f"Type: {'/admirer' if info.get('k') == 'adm' else '/askme'}\n"
+                f"Sender ID: {info['s']}\nReporter ID: {user.id}\nDate: {common.today()}\n\n"
+                f"Message:\n{info.get('q', '')}")
+        markup = InlineKeyboardMarkup([[
+            InlineKeyboardButton("⛔ Blacklist sender", callback_data=f"fn|bl|{info['s']}"),
+            InlineKeyboardButton("✅ Dismiss", callback_data="fn|dis")]])
+        sent = 0
+        for oid in config.OWNER_IDS:
+            try:
+                await context.bot.send_message(oid, text, reply_markup=markup)
+                sent += 1
+            except TelegramError:
+                pass
+        await query.answer("Report owner ko bhej di gayi, sender aapke liye block ho gaya ✅" if sent
+                           else "Report save ho gayi, sender block ho gaya ✅", show_alert=True)
+        try:
+            await query.edit_message_reply_markup(reply_markup=None)
+        except TelegramError:
+            pass
+    elif action == "bl" and len(parts) > 2 and parts[2].isdigit():
+        if not config.is_owner(user.id):
+            return await query.answer("Sirf owner.", show_alert=True)
+        store.data["blacklist"][parts[2]] = {"d": common.today(), "by": user.id}
+        store.touch()
+        await query.answer("Sender blacklist ho gaya ⛔", show_alert=True)
+        try:
+            await query.edit_message_reply_markup(reply_markup=None)
+        except TelegramError:
+            pass
+    elif action == "dis":
+        if not config.is_owner(user.id):
+            return await query.answer("Sirf owner.", show_alert=True)
+        await query.answer("Dismissed")
+        try:
+            await query.edit_message_reply_markup(reply_markup=None)
+        except TelegramError:
+            pass
     elif action == "rep" and len(parts) > 2:
         info = _token_info(parts[2])
         if not info or (info.get("r") and info["r"] != user.id):
@@ -607,6 +666,30 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await query.message.reply_text("➕ Apna agla sawal type karke bhejo (10 minute me):")
     else:
         await query.answer()
+
+
+async def anonban_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Owner only: /anonban <id> [reason], /anonunban <id>, /anonbans."""
+    user, msg = update.effective_user, update.effective_message
+    if not user or not msg or not config.is_owner(user.id):
+        return
+    name = (msg.text or "").split()[0].lstrip("/").split("@")[0].lower()
+    bl = store.data["blacklist"]
+    if name == "anonbans":
+        if not bl:
+            return await msg.reply_text("Anonymous blacklist khaali hai.")
+        rows = [f"• {uid} ({v.get('d', '')})" for uid, v in list(bl.items())[:60]]
+        return await msg.reply_text(f"⛔ Anonymous blacklist ({len(bl)}):\n" + "\n".join(rows))
+    if not context.args or not context.args[0].lstrip("-").isdigit():
+        return await msg.reply_text(f"Use: /{name} <user_id>")
+    uid = context.args[0].lstrip("-")
+    if name == "anonban":
+        bl[uid] = {"d": common.today(), "by": user.id}
+        text = f"⛔ {uid} ab /askme aur /admirer use nahi kar sakta (aur message nahi le sakta)."
+    else:
+        text = f"✅ {uid} blacklist se hata diya." if bl.pop(uid, None) else "Ye ID blacklist me nahi thi."
+    store.touch()
+    await msg.reply_text(text)
 
 
 # ------------------------------------------------------------------ easter eggs
@@ -639,6 +722,7 @@ def register_handlers(application: Application) -> None:
     application.add_handler(CommandHandler("quote", quote_command, filters=filters.REPLY), group=-3)
     application.add_handler(CommandHandler("askme", askme_command))
     application.add_handler(CommandHandler(["admirer", "anon"], admirer_command))
+    application.add_handler(CommandHandler(["anonban", "anonunban", "anonbans"], anonban_command))
     application.add_handler(CallbackQueryHandler(callback, pattern=r"^fn\|"))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND & filters.ChatType.PRIVATE, private_text), group=41)
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, easter_eggs, block=False), group=42)

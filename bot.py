@@ -4476,6 +4476,9 @@ async def handle_clear(
 # MOOD CALLBACK
 # ============================================================
 
+MOOD_DAILY_LIMIT = 3
+
+
 async def handle_mood(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -4510,6 +4513,19 @@ async def handle_mood(
     except Exception:
 
         history_before = []
+
+    # Daily limit: sirf MOOD_DAILY_LIMIT mood check-in per din
+    _today = datetime.datetime.now().strftime("%Y-%m-%d")
+    _done = sum(1 for _e in history_before if isinstance(_e, dict) and _e.get("date") == _today)
+    if _done >= MOOD_DAILY_LIMIT:
+        try:
+            await query.answer(
+                f"Aaj ke {MOOD_DAILY_LIMIT} mood check-in ho chuke hain 🌸 Kal phir batana!",
+                show_alert=True,
+            )
+        except Exception:
+            pass
+        return
 
     old_level = analytics.get_level(
         history_before
@@ -7153,7 +7169,7 @@ async def register_bot_commands(bot):
     for owner_id in config.OWNER_IDS:
         try:
             await bot.set_my_commands(
-                _cmds(owner_tools.OWNER_COMMANDS + [("usage", "Command usage stats")] + [x for x in PRIVATE_COMMANDS if x[0] != "myid"]),
+                _cmds(owner_tools.OWNER_COMMANDS + [("usage", "Command usage stats"), ("anonbans", "Anonymous blacklist")] + [x for x in PRIVATE_COMMANDS if x[0] != "myid"]),
                 scope=BotCommandScopeChat(chat_id=owner_id),
             )
         except Exception as error:
@@ -7182,6 +7198,12 @@ async def post_init(
     """
 
     await register_bot_commands(application.bot)
+    # One-time cleanup requested by the owner: remove these two old data files at every startup.
+    for _old in ("group_world.json", "mystery_progress.json"):
+        try:
+            (common.DATA_DIR / _old).unlink(missing_ok=True)
+        except OSError as exc:
+            print(f"Could not delete data/{_old}: {exc}")
 
     # --------------------------------------------------------
     # Restore user reminders

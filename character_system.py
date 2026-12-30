@@ -127,6 +127,13 @@ THEMES = {
                     bg_top=(10, 16, 46), bg_bottom=(6, 8, 24), glow_a=(70, 110, 255), glow_b=(140, 90, 255)),
     "legend":  dict(accent=(255, 214, 140), accent2=(255, 140, 200), accent3=(120, 230, 235),
                     bg_top=(22, 12, 36), bg_bottom=(8, 8, 22), glow_a=(255, 160, 70), glow_b=(120, 90, 255)),
+    # premium (sirf shop se)
+    "royal":   dict(accent=(255, 120, 130), accent2=(255, 200, 120), accent3=(255, 230, 200),
+                    bg_top=(44, 6, 18), bg_bottom=(16, 4, 14), glow_a=(255, 50, 80), glow_b=(255, 170, 60)),
+    "galaxy":  dict(accent=(170, 140, 255), accent2=(90, 220, 255), accent3=(255, 170, 240),
+                    bg_top=(14, 6, 40), bg_bottom=(3, 4, 16), glow_a=(120, 70, 255), glow_b=(40, 190, 255)),
+    "diamond": dict(accent=(190, 240, 255), accent2=(230, 200, 255), accent3=(255, 255, 255),
+                    bg_top=(14, 28, 44), bg_bottom=(6, 10, 22), glow_a=(130, 220, 255), glow_b=(210, 170, 255)),
 }
 _TIER_BY_LEVEL = [(18, "legend"), (12, "indigo"), (8, "violet"), (5, "gold"), (3, "aqua"), (1, "rose")]
 TEXT = (247, 242, 252)

@@ -4,7 +4,8 @@ PRIVATE_EXTRA = [
     ("wallet", "Your coins & wallet"),
     ("checkin", "Daily check-in bonus"),
     ("spin", "Free daily lucky spin"),
-    ("shop", "Shop: titles, card themes, boosts"),
+    ("shop", "Shop: badges, premium cards, boosts"),
+    ("protect", "Buy coin protection (1-2 din)"),
     ("pet", "Your virtual pet"),
     ("badges", "Your badges"),
     ("invite", "Invite friends, earn coins"),
@@ -28,6 +29,8 @@ GROUP_EXTRA = [
     ("flip", "Coin flip: /flip 50 heads"),
     ("slots", "Slot machine: /slots 50"),
     ("shop", "Shop"),
+    ("protect", "Protect your coins 🛡️"),
+    ("steal", "Reply: steal coins 🥷"),
     ("pet", "Your virtual pet"),
     ("badges", "Your badges"),
     ("propose", "Reply to someone: propose 💞"),
@@ -62,7 +65,7 @@ GROUP_EXTRA = [
 
 HELP_V7 = (
     "\n💰 *Coins & games*\n"
-    "/wallet /checkin /spin /flip /slots /shop /bag /pay /toprich /invite\n"
+    "/wallet /checkin /spin /flip /slots /shop /bag /pay /protect /steal /toprich /invite\n"
     "/wordle /guessnum /endgame\n\n"
     "💞 *Love & friends* (reply karke)\n"
     "/propose /bff /couple /match /breakup /bffs /streaks\n"

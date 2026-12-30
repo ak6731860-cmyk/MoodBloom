@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import time
 from typing import Any
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -38,31 +39,47 @@ REF_INVITER, REF_INVITEE = 100, 50
 THEMES = {  # shop id -> character_system theme key
     "th_aqua": "aqua", "th_gold": "gold", "th_violet": "violet",
     "th_indigo": "indigo", "th_legend": "legend",
+    "th_royal": "royal", "th_galaxy": "galaxy", "th_diamond": "diamond",
 }
 SHOP: dict[str, dict[str, Any]] = {
     # titles
-    "t_chai": {"cat": "titles", "name": "☕ Chai Lover", "price": 150},
-    "t_cutie": {"cat": "titles", "name": "🌸 Cutie Pie", "price": 200},
-    "t_owl": {"cat": "titles", "name": "🦉 Night Owl", "price": 250},
-    "t_king": {"cat": "titles", "name": "👑 Bloom King", "price": 400},
-    "t_heart": {"cat": "titles", "name": "💖 Heart Thief", "price": 500},
-    "t_legend": {"cat": "titles", "name": "🔥 Legend", "price": 800},
-    "t_boss": {"cat": "titles", "name": "😎 Group Boss", "price": 1000},
+    "t_chai": {"cat": "titles", "name": "☕ Chai Lover", "price": 500},
+    "t_cutie": {"cat": "titles", "name": "🌸 Cutie Pie", "price": 700},
+    "t_owl": {"cat": "titles", "name": "🦉 Night Owl", "price": 800},
+    "t_king": {"cat": "titles", "name": "👑 Bloom King", "price": 1500},
+    "t_heart": {"cat": "titles", "name": "💖 Heart Thief", "price": 2000},
+    "t_legend": {"cat": "titles", "name": "🔥 Legend", "price": 3000},
+    "t_boss": {"cat": "titles", "name": "😎 Group Boss", "price": 4000},
+    # premium name badges (name ke saath dikhte hain)
+    "b_vip": {"cat": "badges", "name": "💎 VIP Member", "price": 5000},
+    "b_royal": {"cat": "badges", "name": "👸 Royal Elite", "price": 8000},
+    "b_mythic": {"cat": "badges", "name": "🔱 Mythic Lord", "price": 15000},
+    "b_god": {"cat": "badges", "name": "⚜️ Bloom Emperor", "price": 30000},
     # card themes
-    "th_aqua": {"cat": "themes", "name": "🌊 Aqua card", "price": 300},
-    "th_violet": {"cat": "themes", "name": "💜 Violet card", "price": 400},
-    "th_indigo": {"cat": "themes", "name": "🌌 Indigo card", "price": 400},
-    "th_gold": {"cat": "themes", "name": "🏆 Gold card", "price": 500},
-    "th_legend": {"cat": "themes", "name": "✨ Legend card", "price": 1500},
+    "th_aqua": {"cat": "themes", "name": "🌊 Aqua card", "price": 1000},
+    "th_violet": {"cat": "themes", "name": "💜 Violet card", "price": 1500},
+    "th_indigo": {"cat": "themes", "name": "🌌 Indigo card", "price": 1500},
+    "th_gold": {"cat": "themes", "name": "🏆 Gold card", "price": 2500},
+    "th_legend": {"cat": "themes", "name": "✨ Legend card", "price": 6000},
+    "th_royal": {"cat": "themes", "name": "👑 Royal Crimson card (Premium)", "price": 10000},
+    "th_galaxy": {"cat": "themes", "name": "🌠 Galaxy card (Premium)", "price": 15000},
+    "th_diamond": {"cat": "themes", "name": "💠 Diamond card (Premium)", "price": 25000},
     # consumables
-    "freeze": {"cat": "boosts", "name": "🧊 Streak Freeze", "price": 150, "consumable": True,
+    "freeze": {"cat": "boosts", "name": "🧊 Streak Freeze", "price": 400, "consumable": True,
                "desc": "Ek din miss hone par check-in streak bacha leta hai (max 3)"},
-    "lucky": {"cat": "boosts", "name": "🍀 Lucky Charm", "price": 100, "consumable": True,
+    "lucky": {"cat": "boosts", "name": "🍀 Lucky Charm", "price": 300, "consumable": True,
               "desc": "Agle /spin me kam se kam 50 coins pakke"},
-    "treat": {"cat": "boosts", "name": "🍖 Pet Treat", "price": 30, "consumable": True,
+    "treat": {"cat": "boosts", "name": "🍖 Pet Treat", "price": 100, "consumable": True,
               "desc": "/pet ko special treat khilao"},
 }
-CATS = {"titles": "🏷️ Titles", "themes": "🎨 Card themes", "boosts": "⚡ Boosts"}
+CATS = {"titles": "🏷️ Titles", "badges": "💎 Premium badges", "themes": "🎨 Card themes", "boosts": "⚡ Boosts"}
+PROTECT_PLANS = {1: 199, 2: 249}   # din -> coins (isse zyada din nahi)
+STEAL_COOLDOWN, STEAL_DAILY, VICTIM_DAILY, STEAL_MIN_VICTIM, STEAL_STAKE = 1800, 3, 2, 300, 150
+
+
+def _slot(item: dict) -> str:
+    return "theme" if item["cat"] == "themes" else "title"
+
 
 SPIN_PRIZES = [  # (weight, kind, value, label)
     (30, "coins", 10, "10 coins"), (25, "coins", 25, "25 coins"), (20, "coins", 50, "50 coins"),
@@ -156,6 +173,8 @@ def wallet_text(user) -> EntityText:
     w = wallet(user.id)
     streak = _live_streak(w)
     et = EntityText().add(header("👛", "MOODBLOOM WALLET")).add("👤 ").mention(user)
+    if protected_left(user.id):
+        et.add(f"\n🛡️ Protected ({_fmt_left(protected_left(user.id))})")
     title = equipped_title(user.id)
     if title:
         et.add(f"\n🏷️ {title}")
@@ -467,7 +486,7 @@ def _shop_text(cat: str | None, uid) -> str:
 
 def _shop_markup(cat: str | None) -> InlineKeyboardMarkup:
     if not cat:
-        return _kb([[(label, f"ec|cat|{key}")] for key, label in CATS.items()] + [[("👛 Wallet", "ec|wallet")]])
+        return _kb([[(label, f"ec|cat|{key}")] for key, label in CATS.items()] + [[("🛡️ Protection", "ec|prot")], [("👛 Wallet", "ec|wallet")]])
     rows = [[(f"Buy {item['name']} ({item['price']})", f"ec|buy|{item_id}")]
             for item_id, item in SHOP.items() if item["cat"] == cat]
     return _kb(rows + [[("⬅️ Back", "ec|shop")]])
@@ -490,7 +509,7 @@ def _bag_text_markup(uid) -> tuple[str, InlineKeyboardMarkup]:
         if item.get("consumable"):
             lines.append(f"{item['name']} ×{qty}")
         else:
-            on = equip.get("title" if item["cat"] == "titles" else "theme") == item_id
+            on = equip.get(_slot(item)) == item_id
             lines.append(f"{item['name']}{' ✅ equipped' if on else ''}")
             rows.append([(("❎ Remove " if on else "✨ Equip ") + item["name"], f"ec|{'un' if on else 'eq'}|{item_id}")])
     if len(lines) == 1:
@@ -522,6 +541,12 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if action == "cat" and arg in CATS:
         await query.answer()
         return await _send(update, EntityText().add(_shop_text(arg, user.id)), _shop_markup(arg))
+    if action == "prot":
+        await query.answer()
+        return await _send(update, EntityText().add(_prot_text(user.id)), _prot_markup())
+    if action == "pbuy":
+        await _buy_protection(query, user, int(arg) if arg.isdigit() else 0)
+        return await _send(update, EntityText().add(_prot_text(user.id)), _prot_markup())
     if action == "bag":
         await query.answer()
         text, markup = _bag_text_markup(user.id)
@@ -559,16 +584,13 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             w["freezes"] += 1
         else:
             w["inv"][arg] = w["inv"].get(arg, 0) + 1
-        if item["cat"] == "titles":
-            w["equip"]["title"] = arg
-        elif item["cat"] == "themes":
-            w["equip"]["theme"] = arg
+        w["equip"][_slot(item)] = arg
         store.touch()
         await query.answer(f"Mil gaya: {item['name']} 🎉", show_alert=True)
         return await _send(update, EntityText().add(_shop_text(item["cat"], user.id)), _shop_markup(item["cat"]))
     if action in ("eq", "un") and arg in SHOP:
         w, item = wallet(user.id), SHOP[arg]
-        slot = "title" if item["cat"] == "titles" else "theme"
+        slot = _slot(item)
         if action == "eq" and w["inv"].get(arg):
             w["equip"][slot] = arg
         elif action == "un":
@@ -578,6 +600,106 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         text, markup = _bag_text_markup(user.id)
         return await _send(update, EntityText().add(text), markup)
     await query.answer()
+
+
+# ------------------------------------------------------------------ protect / steal
+
+def protected_left(uid) -> int:
+    """Seconds of protection left (0 = unprotected)."""
+    return max(0, int(wallet(uid).get("prot_until", 0) - time.time()))
+
+
+def _fmt_left(sec: int) -> str:
+    h, m = sec // 3600, sec % 3600 // 60
+    return f"{h}h {m}m" if h else f"{m}m"
+
+
+def _prot_text(uid) -> str:
+    w, left = wallet(uid), protected_left(uid)
+    status = f"🟢 Active — {_fmt_left(left)} baaki" if left else "🔴 Off — koi bhi aapke coins loot sakta hai!"
+    return (header("🛡️", "PROTECTION") + f"\n🪙 Aapke coins: {w['coins']:,}\nStatus: {status}\n\n"
+            "Protection ke dauran koi /steal nahi kar sakta.\n"
+            f"• 1 din — {PROTECT_PLANS[1]} 🪙\n• 2 din — {PROTECT_PLANS[2]} 🪙\n"
+            "Max 2 din. Khatam hone ke baad dobara kharidna padega.")
+
+
+def _prot_markup() -> InlineKeyboardMarkup:
+    return _kb([[(f"🛡️ 1 din ({PROTECT_PLANS[1]})", "ec|pbuy|1"), (f"🛡️ 2 din ({PROTECT_PLANS[2]})", "ec|pbuy|2")],
+                [("🛍️ Shop", "ec|shop"), ("👛 Wallet", "ec|wallet")]])
+
+
+async def protect_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _send(update, EntityText().add(_prot_text(update.effective_user.id)), _prot_markup())
+
+
+async def _buy_protection(query, user, days: int) -> None:
+    if days not in PROTECT_PLANS:
+        return await query.answer()
+    async with common.user_lock(user.id):
+        left = protected_left(user.id)
+        if left:
+            return await query.answer(f"Protection abhi active hai ({_fmt_left(left)} baaki). Khatam hone ke baad lena.",
+                                      show_alert=True)
+        if not spend(user.id, PROTECT_PLANS[days]):
+            return await query.answer(f"Coins kam hain! Chahiye {PROTECT_PLANS[days]}.", show_alert=True)
+        wallet(user.id)["prot_until"] = time.time() + days * 86400
+        store.touch()
+    await query.answer(f"🛡️ {days} din ki protection on!", show_alert=True)
+
+
+def _day_counter(w: dict, key: str) -> int:
+    day = w.get(key + "_d")
+    if day != common.today():
+        w[key + "_d"], w[key + "_n"] = common.today(), 0
+    return w[key + "_n"]
+
+
+async def steal_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user, msg = update.effective_user, update.effective_message
+    if not user or not msg:
+        return
+    target = common.reply_target(update)
+    if not target:
+        return await msg.reply_text("🥷 Jisse chori karni hai uske message par reply karke /steal likho.")
+    if target.is_bot or target.id == user.id:
+        return await msg.reply_text("😄 Ye nahi ho sakta.")
+    common.remember(user)
+    common.remember(target)
+    async with common.user_lock(user.id):
+        t, v = wallet(user.id), wallet(target.id)
+        if protected_left(target.id):
+            return await msg.reply_text("🛡️ Ye user protected hai! Chori nahi ho sakti.")
+        if t["coins"] < STEAL_STAKE:
+            return await msg.reply_text(f"🥷 Chori ke liye kam se kam {STEAL_STAKE} 🪙 chahiye (pakde gaye to jurmana lagta hai).")
+        if v["coins"] < STEAL_MIN_VICTIM:
+            return await msg.reply_text("😅 Is bechare ke paas loot-ne layak coins nahi hain.")
+        if _day_counter(t, "st") >= STEAL_DAILY:
+            return await msg.reply_text(f"🥷 Aaj ki {STEAL_DAILY} chori ho chuki. Kal aana!")
+        if _day_counter(v, "vic") >= VICTIM_DAILY:
+            return await msg.reply_text("😌 Ise aaj kaafi loot liya gaya, ab chhod do.")
+        if common.on_cooldown(f"steal{user.id}", STEAL_COOLDOWN):
+            return await msg.reply_text("⏳ Police nazar rakhe hai — 30 minute baad dobara try karo.")
+        t["st_n"] += 1
+        if random.random() < 0.45:
+            amount = min(2000, max(30, int(v["coins"] * random.uniform(0.08, 0.15))))
+            amount = min(amount, v["coins"])
+            v["coins"] -= amount
+            v["vic_n"] += 1
+            add_coins(user.id, amount, "steal")
+            store.touch()
+            et = EntityText().add("🥷 ").mention(user).add(f" ne ").mention(target).add(f" ke {amount:,} 🪙 chura liye!")
+            note = f"🚨 {user.first_name or 'Kisi'} ne aapke {amount:,} 🪙 chura liye! /protect se bachao."
+            try:
+                await context.bot.send_message(target.id, note)
+            except TelegramError:
+                pass
+        else:
+            fine = min(STEAL_STAKE, t["coins"])
+            t["coins"] -= fine
+            add_coins(target.id, fine, "steal_fine")
+            store.touch()
+            et = EntityText().add("🚔 ").mention(user).add(f" pakda gaya! ").mention(target).add(f" ko {fine} 🪙 jurmana mila.")
+        await msg.reply_text(et.text, entities=et.entities)
 
 
 # ------------------------------------------------------------------ referrals
@@ -644,6 +766,8 @@ def register_handlers(application: Application) -> None:
     application.add_handler(CommandHandler("flip", flip_command))
     application.add_handler(CommandHandler("slots", slots_command))
     application.add_handler(CommandHandler("pay", pay_command))
+    application.add_handler(CommandHandler(["protect", "shield"], protect_command))
+    application.add_handler(CommandHandler(["steal", "loot"], steal_command))
     application.add_handler(CommandHandler("shop", shop_command))
     application.add_handler(CommandHandler(["bag", "inventory"], bag_command))
     application.add_handler(CommandHandler("toprich", toprich_command))

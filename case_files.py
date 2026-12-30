@@ -280,3 +280,12 @@ LEVELS = {
     "medium": ("🟡", "Medium", 50),
     "hard": ("🔴", "Hard", 80),
 }
+
+
+# --- extra case files (originals stay FIRST so indexes remain stable) -------
+from case_files_a import CASES_A  # noqa: E402
+from case_files_b import CASES_B  # noqa: E402
+from case_files_c import CASES_C  # noqa: E402
+from case_files_logic import CASES_LOGIC  # noqa: E402
+
+CASES = list(CASES) + CASES_A + CASES_B + CASES_C + CASES_LOGIC

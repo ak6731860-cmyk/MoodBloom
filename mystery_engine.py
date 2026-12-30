@@ -67,19 +67,33 @@ def _level(i: int) -> tuple[str, str, int]:
 
 # ------------------------------------------------------------------ text builders
 
+def _short(text: str, limit: int, sentences: int = 2) -> str:
+    """Compact display: keep up to `sentences` sentences, never beyond `limit` chars."""
+    import re
+    parts = re.split(r"(?<=[.!?])\s+", text.strip())
+    out = ""
+    for p in parts[:sentences]:
+        if out and len(out) + len(p) + 1 > limit:
+            break
+        out = f"{out} {p}".strip()
+    if len(out) > limit:
+        out = out[:limit].rsplit(" ", 1)[0].rstrip(",;:- ") + "…"
+    return out
+
+
 def case_text(i: int, clues: int, cleared: list[int], banner: str | None = None) -> str:
     c = CASES[i]
     icon, label, _ = _level(i)
     lines = [f"🕵️ CASE #{i + 1}: {c['title']}", f"{icon} {label}", HEAD]
     if banner:
         lines += [banner, ""]
-    lines += [f"📖 {c['story']}", "", "👥 SUSPECTS"]
+    lines += [f"📖 {_short(c['story'], 170)}", "", "👥 SUSPECTS"]
     for j, (name, role, said) in enumerate(c["suspects"]):
         mark = "❌ " if j in cleared else ""
-        lines.append(f"{NUM[j]} {mark}{name} ({role})\n   💬 \"{said}\"")
+        lines.append(f"{NUM[j]} {mark}{name} ({role}): \"{_short(said, 75, 1)}\"")
     lines += ["", f"🔎 CLUES ({clues}/{len(c['clues'])})"]
     lines += [f"{n}. {t}" for n, t in enumerate(c["clues"][:clues], 1)]
-    lines += [HEAD, "Ek suspect ka bayan clues se match nahi karta. Kaun hai gunehgaar? 👇"]
+    lines += [HEAD, "Kaun hai gunehgaar? 👇"]
     return "\n".join(lines)
 
 
@@ -88,13 +102,13 @@ def solved_text(i: int, winner: str, points: int, coins: int, clues: int) -> str
     return (f"🕵️ CASE #{i + 1}: {c['title']} — SOLVED ✅\n{HEAD}\n"
             f"🏆 {winner} ne gunehgaar pakad liya: {c['suspects'][c['culprit']][0]}!\n"
             f"⭐ +{points} points   🪙 +{coins} coins   (clues khule: {clues})\n\n"
-            f"🧩 KAISE PAKDA:\n{c['solution']}")
+            f"🧩 KAISE PAKDA:\n{_short(c['solution'], 260, 3)}")
 
 
 def failed_text(i: int) -> str:
     c = CASES[i]
     return (f"🕵️ CASE #{i + 1}: {c['title']} — UNSOLVED ❌\n{HEAD}\n"
-            f"Asli gunehgaar tha: {c['suspects'][c['culprit']][0]}\n\n🧩 KAISE PAKDA JA SAKTA THA:\n{c['solution']}")
+            f"Asli gunehgaar tha: {c['suspects'][c['culprit']][0]}\n\n🧩 KAISE PAKDA JA SAKTA THA:\n{_short(c['solution'], 260, 3)}")
 
 
 def hub_text(uid: int) -> str:
@@ -145,7 +159,7 @@ def daily_teaser() -> tuple[str, int]:
     i = daily_index()
     c = CASES[i]
     icon, label, _ = _level(i)
-    text = (f"🕵️ AAJ KA MYSTERY\n{HEAD}\n🔎 {c['title']}  {icon} {label}\n\n📖 {c['story']}\n\n"
+    text = (f"🕵️ AAJ KA MYSTERY\n{HEAD}\n🔎 {c['title']}  {icon} {label}\n\n📖 {_short(c['story'], 120, 1)}\n\n"
             "👥 4 suspects, ek jhootha bayan. Case kholo aur gunehgaar pakdo! +bonus coins 🪙")
     return text, i
 
