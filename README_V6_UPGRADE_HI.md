@@ -165,3 +165,10 @@ Notes:
 - Mood check-in: max 3 per din (`MOOD_DAILY_LIMIT` in bot.py).
 - Shop prices badhe; naye Premium badges (💎 VIP → ⚜️ Bloom Emperor) aur Premium card themes (Royal, Galaxy, Diamond).
 - `/steal` (reply) + `/protect`: protection 1 din = 199, 2 din = 249 (max 2 din, active rehte dobara nahi le sakte). Steal: 45% chance, 3/din thief, 2/din victim, 30 min cooldown, fail par 150 jurmana.
+
+## V9 (New Year pack)
+- `/newyear` wish card (reply = dost ko), `/wrapped` (2026), `/match2027`, midnight wish (1 Jan 00:00 IST auto, owner: `/newyearcast [force]`).
+- Limited shop items (31 Dec–7 Jan): 🎆 badge, 🎇 card theme. Invite contest: `/inviteboard`, owner `/inviteprize`.
+- `/personality` (5 sawal → character card).
+- Owner: `/feature off|on <cmd>`, `/features`, `/maintenance on [msg]|off`, `/reports`.
+- Economy: `/co` (reply), `/bounty` (10% fee, steal par milta hai), `/lottery` (daily 21:00 draw, 10% cut), owner `/lotterydraw`.

@@ -39,7 +39,7 @@ REF_INVITER, REF_INVITEE = 100, 50
 THEMES = {  # shop id -> character_system theme key
     "th_aqua": "aqua", "th_gold": "gold", "th_violet": "violet",
     "th_indigo": "indigo", "th_legend": "legend",
-    "th_royal": "royal", "th_galaxy": "galaxy", "th_diamond": "diamond",
+    "th_royal": "royal", "th_ny27": "ny27", "th_galaxy": "galaxy", "th_diamond": "diamond",
 }
 SHOP: dict[str, dict[str, Any]] = {
     # titles
@@ -55,12 +55,17 @@ SHOP: dict[str, dict[str, Any]] = {
     "b_royal": {"cat": "badges", "name": "👸 Royal Elite", "price": 8000},
     "b_mythic": {"cat": "badges", "name": "🔱 Mythic Lord", "price": 15000},
     "b_god": {"cat": "badges", "name": "⚜️ Bloom Emperor", "price": 30000},
+    # limited New Year 2027 (1 Jan - 7 Jan 2027 tak)
+    "b_ny27": {"cat": "badges", "name": "🎆 New Year 2027 (Limited)", "price": 2027,
+               "from": "2026-12-31", "until": "2027-01-07"},
     # card themes
     "th_aqua": {"cat": "themes", "name": "🌊 Aqua card", "price": 1000},
     "th_violet": {"cat": "themes", "name": "💜 Violet card", "price": 1500},
     "th_indigo": {"cat": "themes", "name": "🌌 Indigo card", "price": 1500},
     "th_gold": {"cat": "themes", "name": "🏆 Gold card", "price": 2500},
     "th_legend": {"cat": "themes", "name": "✨ Legend card", "price": 6000},
+    "th_ny27": {"cat": "themes", "name": "🎇 New Year 2027 card (Limited)", "price": 3500,
+                "from": "2026-12-31", "until": "2027-01-07"},
     "th_royal": {"cat": "themes", "name": "👑 Royal Crimson card (Premium)", "price": 10000},
     "th_galaxy": {"cat": "themes", "name": "🌠 Galaxy card (Premium)", "price": 15000},
     "th_diamond": {"cat": "themes", "name": "💠 Diamond card (Premium)", "price": 25000},
@@ -75,6 +80,11 @@ SHOP: dict[str, dict[str, Any]] = {
 CATS = {"titles": "🏷️ Titles", "badges": "💎 Premium badges", "themes": "🎨 Card themes", "boosts": "⚡ Boosts"}
 PROTECT_PLANS = {1: 199, 2: 249}   # din -> coins (isse zyada din nahi)
 STEAL_COOLDOWN, STEAL_DAILY, VICTIM_DAILY, STEAL_MIN_VICTIM, STEAL_STAKE = 1800, 3, 2, 300, 150
+
+
+def _available(item: dict) -> bool:
+    d = common.today()
+    return item.get("from", "0000") <= d <= item.get("until", "9999")
 
 
 def _slot(item: dict) -> str:
@@ -474,7 +484,7 @@ def _shop_text(cat: str | None, uid) -> str:
         return header("🛍️", "MOODBLOOM SHOP") + f"\n🪙 Aapke coins: {w['coins']:,}\n\nCategory chuno 👇"
     lines = [header("🛍️", CATS[cat]), f"🪙 Aapke coins: {w['coins']:,}\n"]
     for item_id, item in SHOP.items():
-        if item["cat"] != cat:
+        if item["cat"] != cat or not _available(item):
             continue
         owned = w["inv"].get(item_id, 0)
         tag = f" ✅ (hai)" if owned and not item.get("consumable") else (f" ×{owned}" if owned else "")
@@ -488,7 +498,7 @@ def _shop_markup(cat: str | None) -> InlineKeyboardMarkup:
     if not cat:
         return _kb([[(label, f"ec|cat|{key}")] for key, label in CATS.items()] + [[("🛡️ Protection", "ec|prot")], [("👛 Wallet", "ec|wallet")]])
     rows = [[(f"Buy {item['name']} ({item['price']})", f"ec|buy|{item_id}")]
-            for item_id, item in SHOP.items() if item["cat"] == cat]
+            for item_id, item in SHOP.items() if item["cat"] == cat and _available(item)]
     return _kb(rows + [[("⬅️ Back", "ec|shop")]])
 
 
@@ -574,6 +584,8 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return await _announce_badges(update, context, user)
     if action == "buy" and arg in SHOP:
         item, w = SHOP[arg], wallet(user.id)
+        if not _available(item):
+            return await query.answer("Ye limited item abhi available nahi hai.", show_alert=True)
         if not item.get("consumable") and w["inv"].get(arg):
             return await query.answer("Ye pehle se aapke paas hai ✅", show_alert=True)
         if arg == "freeze" and w.get("freezes", 0) >= MAX_FREEZES:
@@ -686,6 +698,13 @@ async def steal_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             v["coins"] -= amount
             v["vic_n"] += 1
             add_coins(user.id, amount, "steal")
+            try:
+                import economy2
+                bonus = economy2.claim_bounty(user.id, target.id)
+            except Exception:
+                bonus = 0
+            if bonus:
+                amount += bonus
             store.touch()
             et = EntityText().add("🥷 ").mention(user).add(f" ne ").mention(target).add(f" ke {amount:,} 🪙 chura liye!")
             note = f"🚨 {user.first_name or 'Kisi'} ne aapke {amount:,} 🪙 chura liye! /protect se bachao."
@@ -738,6 +757,8 @@ async def handle_referral(update: Update, context: ContextTypes.DEFAULT_TYPE, in
     add_coins(user.id, REF_INVITEE, "referral")
     inviter = wallet(inviter_id)
     inviter["invites"] = inviter.get("invites", 0) + 1
+    if "2026-12-31" <= common.today() <= "2027-01-07":
+        inviter["ny_inv"] = inviter.get("ny_inv", 0) + 1
     add_coins(inviter_id, REF_INVITER, "referral")
     store.touch()
     try:

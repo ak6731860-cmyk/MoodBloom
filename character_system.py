@@ -127,6 +127,8 @@ THEMES = {
                     bg_top=(10, 16, 46), bg_bottom=(6, 8, 24), glow_a=(70, 110, 255), glow_b=(140, 90, 255)),
     "legend":  dict(accent=(255, 214, 140), accent2=(255, 140, 200), accent3=(120, 230, 235),
                     bg_top=(22, 12, 36), bg_bottom=(8, 8, 22), glow_a=(255, 160, 70), glow_b=(120, 90, 255)),
+    "ny27":    dict(accent=(255, 215, 120), accent2=(255, 120, 190), accent3=(150, 230, 255),
+                    bg_top=(8, 10, 38), bg_bottom=(3, 3, 14), glow_a=(255, 190, 60), glow_b=(255, 70, 160)),
     # premium (sirf shop se)
     "royal":   dict(accent=(255, 120, 130), accent2=(255, 200, 120), accent3=(255, 230, 200),
                     bg_top=(44, 6, 18), bg_bottom=(16, 4, 14), glow_a=(255, 50, 80), glow_b=(255, 170, 60)),

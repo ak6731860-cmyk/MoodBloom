@@ -62,6 +62,10 @@ import couples
 import badges
 import fun_pack
 import usage_stats
+import personality
+import newyear
+import controls
+import economy2
 import wellness
 import extras2
 import games
@@ -7169,7 +7173,7 @@ async def register_bot_commands(bot):
     for owner_id in config.OWNER_IDS:
         try:
             await bot.set_my_commands(
-                _cmds(owner_tools.OWNER_COMMANDS + [("usage", "Command usage stats"), ("anonbans", "Anonymous blacklist")] + [x for x in PRIVATE_COMMANDS if x[0] != "myid"]),
+                _cmds(owner_tools.OWNER_COMMANDS + [("usage", "Command usage stats"), ("anonbans", "Anonymous blacklist"), ("reports", "Anonymous reports log"), ("feature", "Feature on/off: /feature off steal"), ("maintenance", "Maintenance mode on/off"), ("newyearcast", "Send New Year wish now"), ("lotterydraw", "Force lottery draw")] + [x for x in PRIVATE_COMMANDS if x[0] != "myid"]),
                 scope=BotCommandScopeChat(chat_id=owner_id),
             )
         except Exception as error:
@@ -7512,6 +7516,10 @@ def main():
     fun_pack.register_handlers(application)
     wellness.register_handlers(application)
     usage_stats.register_handlers(application)
+    controls.register_handlers(application)
+    economy2.register_handlers(application)
+    newyear.register_handlers(application)
+    personality.register_handlers(application)
     extras2.register_handlers(application)
     games.register_handlers(application)
     group_tools.register_handlers(application)
